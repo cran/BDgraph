@@ -11,296 +11,487 @@
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
   
 #include "rgwish.h"
+#include <cmath>
+#include <Rinternals.h>
 
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-// sampling from Wishart distribution, in which Ts = chol( solve( Ds ) )
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-void rwish_c( double Ts[], double K[], int *b, int *p )
+static void check_wishart_parameters(double b, int dim)
 {
-	int dim = *p, pxp = dim * dim, bK = *b;
-	double alpha = 1.0, beta   = 0.0;
-	char transT  = 'T', transN = 'N', side = 'R', upper = 'U';																	
+	if (dim < 1 || dim > INT_MAX / dim)
+		Rf_error("Invalid matrix dimension for a Wishart draw");
+	if (!(b > 0.0) || !std::isfinite(b))
+		Rf_error("The Wishart shape must be positive and finite");
+}
 
-	vector<double> psi( pxp, 0.0 ); 
+static void draw_bartlett_factor(double factor[], double b, int dim)
+{
+	std::fill_n(factor, dim * dim, 0.0);
+	for (int j = 0; j < dim; ++j)
+		factor[j * dim + j] = std::sqrt(Rf_rgamma(0.5 * (b + (dim - j - 1)), 2.0));
+	for (int j = 1; j < dim; ++j)
+		for (int i = 0; i < j; ++i)
+			factor[j * dim + i] = norm_rand();
+}
 
-	// - - - Sample values in Psi matrix - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
+static bool scale_bartlett_factor(double factor[], double Ts[], int dim)
+{
+	char right = 'R', upper = 'U', no_transpose = 'N', nonunit = 'N';
+	double one = 1.0;
+	F77_NAME(dtrmm)(&right, &upper, &no_transpose, &nonunit, &dim, &dim,
+	                &one, Ts, &dim, factor, &dim FCONE FCONE FCONE FCONE);
+	for (int j = 0; j < dim; ++j)
+		if (!(factor[j * dim + j] > 0.0))
+			return false;
+	return std::all_of(factor, factor + dim * dim, [](double entry) {
+		return std::isfinite(entry);
+	});
+}
+
+extern "C" void rwish_c_real(double Ts[], double K[], double *b, int *p)
+{
+	int dim = *p;
+	check_wishart_parameters(*b, dim);
+	double *factor = reinterpret_cast<double *>(R_alloc(dim * dim, sizeof(double)));
 	GetRNGstate();
-	//#pragma omp parallel for
-	for( int i = 0; i < dim; i++ )
-		psi[ i * dim + i ] = sqrt( Rf_rgamma( ( bK + dim - i - 1 ) / 2.0, 2.0 ) );
-		//psi[i * dim + i] = sqrt( rchisq( bK + dim - i - 1 ) );
-
-	//#pragma omp parallel for
-	for( int j = 1; j < dim; j++ )
-		for( int i = 0; i < j; i++ )
-			psi[ j * dim + i ] = norm_rand();
+	draw_bartlett_factor(factor, *b, dim);
 	PutRNGstate();
-	// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
+	if (!scale_bartlett_factor(factor, Ts, dim))
+		Rf_error("Could not form a finite Wishart factor");
 
-    	// C = psi %*% Ts   I used   psi = psi %*% Ts
-	// dtrmm (SIDE, UPLO, TRANSA, DIAG, M, N, ALPHA, A, LDA, B, LDB)
-	F77_NAME(dtrmm)( &side, &upper, &transN, &transN, &dim, &dim, &alpha, Ts, &dim, &psi[0], &dim FCONE FCONE FCONE FCONE );
-
-	// K = t(C) %*% C 
-	// LAPACK function to compute  C := alpha * A * B + beta * C																				
-	F77_NAME(dgemm)( &transT, &transN, &dim, &dim, &dim, &alpha, &psi[0], &dim, &psi[0], &dim, &beta, K, &dim FCONE FCONE );
+	char transpose = 'T', no_transpose = 'N';
+	double one = 1.0, zero = 0.0;
+	F77_NAME(dgemm)(&transpose, &no_transpose, &dim, &dim, &dim, &one,
+	                factor, &dim, factor, &dim, &zero, K, &dim FCONE FCONE);
+	if (!std::all_of(K, K + dim * dim, [](double entry) { return std::isfinite(entry); }))
+		Rf_error("The Wishart draw is outside the representable numerical range");
+	for (int j = 0; j < dim; ++j)
+		if (!(K[j * dim + j] > 0.0))
+			Rf_error("The Wishart draw has a nonpositive diagonal");
 }
 
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-// G is adjacency matrix which has zero in its diagonal // threshold = 1e-8
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-void rgwish_c( int G[], double Ts[], double K[], int *b, int *p, double *threshold )
+void rwish_c(double Ts[], double K[], int *b, int *p)
 {
-	int info, i, j, l, size_node, one = 1, dim = *p, pxp = dim * dim;	
-    
-  double threshold_c = *threshold;
-	double alpha = 1.0, beta  = 0.0;
-	
-	char transN  = 'N', uplo  = 'U'; 
-	
-	rwish_c( Ts, K, b, &dim );
-	
-	vector<double> sigma_start( pxp ); 
-	inverse( K, &sigma_start[0], &dim );
-	
-	vector<double> sigma( sigma_start ); 
-	vector<double> sigma_last( pxp ); 
-	vector<double> beta_star( dim ); 
-	vector<double> sigma_start_i( dim ); 
+	double shape = *b;
+	rwish_c_real(Ts, K, &shape, p);
+}
 
-	vector<double> sigma_start_N_i( dim );   // For dynamic memory used
-	vector<int> N_i( dim );                  // For dynamic memory used
-	vector<double> sigma_N_i( pxp );         // For dynamic memory used
-
-//	double temp, max_diff = 1.0;
-    double mean_diff = 1.0;
-	while( mean_diff > threshold_c )
+static void check_projection_interrupt(bool caller_holds_rng)
+{
+	if (!caller_holds_rng)
 	{
-		memcpy( &sigma_last[0], &sigma[0], sizeof( double ) * pxp );
-		
-		for( i = 0; i < dim; i++ )
-		{
-			// Count size of note
-			size_node = 0;
-			for( j = 0; j < dim; j++ ) size_node += G[ j * dim + i ];
-
-			if( size_node > 0 )
-			{
-				l = 0;
-				for( j = 0; j < dim; j++ )
-				{
-					if( G[ j * dim + i ] )
-					{
-						sigma_start_N_i[ l ] = sigma_start[ i * dim + j ]; 
-						N_i[ l++ ]           = j;
-					}else
-						beta_star[ j ] = 0.0; 
-				}
-				// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-				
-				sub_matrix( &sigma[0], &sigma_N_i[0], &N_i[0], &size_node, &dim );
-					
-				// A * X = B   for   sigma_start_N_i := (sigma_N_i)^{-1} * sigma_start_N_i
-				F77_NAME(dposv)( &uplo, &size_node, &one, &sigma_N_i[0], &size_node, &sigma_start_N_i[0], &size_node, &info FCONE );
-
-				for( j = 0; j < size_node; j++ ) beta_star[ N_i[ j ] ] = sigma_start_N_i[ j ];
-				
-				F77_NAME(dgemm)( &transN, &transN, &dim, &one, &dim, &alpha, &sigma[0], &dim, &beta_star[0], &dim, &beta, &sigma_start_i[0], &dim FCONE FCONE );
-				
-				for( j = 0; j < i; j++ )
-				{
-					sigma[ j * dim + i ] = sigma_start_i[ j ];
-					sigma[ i * dim + j ] = sigma_start_i[ j ];
-				}
-				
-				for( j = i + 1; j < dim; j++ )
-				{
-					sigma[ j * dim + i ] = sigma_start_i[ j ];
-					sigma[ i * dim + j ] = sigma_start_i[ j ];
-				}
-			}else{
-				for( j = 0; j < i; j++ )
-				{
-					sigma[ j * dim + i ] = 0.0;
-					sigma[ i * dim + j ] = 0.0;
-				}
-				
-				for( j = i + 1; j < dim; j++ )
-				{
-					sigma[ j * dim + i ] = 0.0;
-					sigma[ i * dim + j ] = 0.0;
-				}
-			} 
-		}
-
-		mean_diff = fabs( static_cast<double>( sigma[ 0 ] - sigma_last[ 0 ] ) );
-		for( i = 1; i < pxp; i++ )
-		    mean_diff += fabs( static_cast<double>( sigma[ i ] - sigma_last[ i ] ) );
-		mean_diff /= pxp;
-
-//		max_diff = fabs( static_cast<double>( sigma[ 0 ] - sigma_last[ 0 ] ) );
-//		for( i = 1; i < pxp; i++ )
-//		{
-//			temp = fabs( static_cast<double>( sigma[ i ] - sigma_last[ i ] ) );
-//			if( temp > max_diff ) max_diff = temp; 
-//		}		
+		R_CheckUserInterrupt();
+		return;
 	}
-
-	inverse( &sigma[0], K, &dim );
+	R_UnwindProtect(
+		[](void *) -> SEXP { R_CheckUserInterrupt(); return R_NilValue; },
+		nullptr,
+		[](void *, Rboolean jumping) { if (jumping) PutRNGstate(); },
+		nullptr, nullptr);
 }
-     
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-// rgwish ONLY for inside of MCMC algorithm
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-void rgwish_sigma( int G[], int size_node[], double Ts[], double K[], double sigma[], int *b_star, 
-					int *p, double *threshold,
-					double sigma_start[], double inv_C[], double beta_star[], double sigma_i[], 
-					vector<double> &sigma_start_N_i, vector<double> &sigma_N_i, vector<int> &N_i )
+
+static const char *draw_projected_wishart(const int G[], const int size_node[],
+                                          double Ts[], double K[], double sigma[],
+                                          double b, int dim, double threshold,
+                                          double reference[], double scratch[],
+                                          double coefficients[], double updated_column[],
+                                          double neighbor_rhs[], double neighbor_covariance[],
+                                          int neighbors[], bool caller_holds_rng)
 {
-	int i, i1, j, ij, ip, l, size_node_i, info, one = 1, dim = *p, pxp = dim * dim, dim1 = dim + 1, bKdim = *b_star + dim - 1;	
-	
-	double alpha = 1.0, beta  = 0.0;	
-	
-	char transT  = 'T', transN = 'N', side = 'R', upper = 'U';																	
-	
-	// - - STEP 1: sampling from Wishart distributions  - - - - - - - - - - - -|
-	// - -  Sample values in Psi matrix
-	//GetRNGstate();
-	#pragma omp parallel for
-	for( i = 0; i < dim; i++ )
-		sigma_start[ i * dim1 ] = sqrt( Rf_rgamma( ( bKdim - i ) * 0.5, 2.0 ) ); // i * dim1 = i * dim + i
-		//sigma_start[i * dim1] = sqrt( rchisq( bKdim - i ) ); // i * dim1 = i * dim + i
+	if (!(b > 0.0) || !std::isfinite(b))
+		return "The Wishart shape must be positive and finite";
+	if (!(threshold > 0.0) || !std::isfinite(threshold))
+		return "The G-Wishart projection threshold must be positive and finite";
 
-	#pragma omp parallel for
-	for( j = 1; j < dim; j++ )
-		for( int i = 0; i < j; i++ )
-		{
-			sigma_start[ j * dim + i ] = norm_rand();
-			sigma_start[ i * dim + j ] = 0.0;
-		}
-	//PutRNGstate();
-	// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-	
-	// C = psi %*% Ts   I used psi = psi %*% Ts   Now is  sigma_start = sigma_start %*% Ts
-	F77_NAME(dtrmm)( &side, &upper, &transN, &transN, &dim, &dim, &alpha, Ts, &dim, &sigma_start[0], &dim FCONE FCONE FCONE FCONE );
+	const int matrix_size = dim * dim;
+	char left = 'L', upper = 'U', no_transpose = 'N', transpose = 'T', nonunit = 'N';
+	double one = 1.0, zero = 0.0;
+	int one_rhs = 1;
+	if (!caller_holds_rng)
+		GetRNGstate();
+	draw_bartlett_factor(reference, b, dim);
+	if (!caller_holds_rng)
+		PutRNGstate();
+	if (!scale_bartlett_factor(reference, Ts, dim))
+		return "Could not form a finite G-Wishart factor";
 
-	side = 'L';
-	// creating an identity matrix
-	#pragma omp parallel for
-	for( i = 0; i < dim; i++ )
-		for( int j = 0; j < dim; j++ )
-			inv_C[ j * dim + i ] = ( i == j );	
-	
-	// op( A )*X = alpha*B,   or   X*op( A ) = alpha*B,
-	F77_NAME(dtrsm)( &side, &upper, &transN, &transN, &dim, &dim, &alpha, &sigma_start[0], &dim, &inv_C[0], &dim FCONE FCONE FCONE FCONE );
- 
-	// sigma_start = inv_C %*% t( inv_C )  																				
-	F77_NAME(dgemm)( &transN, &transT, &dim, &dim, &dim, &alpha, &inv_C[0], &dim, &inv_C[0], &dim, &beta, &sigma_start[0], &dim FCONE FCONE );
+	// Obtain the initial covariance from the inverse of the triangular factor.
+	std::fill_n(scratch, matrix_size, 0.0);
+	for (int j = 0; j < dim; ++j)
+		scratch[j * dim + j] = 1.0;
+	F77_NAME(dtrsm)(&left, &upper, &no_transpose, &nonunit, &dim, &dim,
+	                &one, reference, &dim, scratch, &dim FCONE FCONE FCONE FCONE);
+	F77_NAME(dgemm)(&no_transpose, &transpose, &dim, &dim, &dim, &one,
+	                scratch, &dim, scratch, &dim, &zero, reference, &dim FCONE FCONE);
 
-	memcpy( sigma, &sigma_start[0], sizeof( double ) * pxp ); 
-	
-//	double temp, max_diff = 1.0, threshold_c = *threshold;
-	double mean_diff = 1.0, threshold_c = *threshold;
-    int counter = 0;
-	while( ( mean_diff > threshold_c ) and ( counter < 5000 ) )
+	// The same projection on the standardized covariance is invariant to scale.
+	double *deviations = scratch;
+	for (int j = 0; j < dim; ++j)
 	{
-		counter++;
-	    mean_diff = 0.0;
-		
-		for( i = 0; i < dim; i++ )
+		const double diagonal = reference[j * dim + j];
+		if (!(diagonal > 0.0) || !std::isfinite(diagonal))
+			return "Could not form a finite positive G-Wishart covariance";
+		deviations[j] = std::sqrt(diagonal);
+	}
+	for (int j = 0; j < dim; ++j)
+	{
+		for (int i = 0; i < j; ++i)
 		{
-			ip = i * dim;
+			const double correlation = reference[j * dim + i] / deviations[i] / deviations[j];
+			if (!std::isfinite(correlation))
+				return "Could not standardize the G-Wishart covariance";
+			reference[j * dim + i] = reference[i * dim + j] = correlation;
+		}
+		reference[j * dim + j] = 1.0;
+	}
+	std::copy_n(reference, matrix_size, sigma);
 
-			size_node_i = size_node[ i ];
-			if( size_node_i > 0 )
-			{
-				l = 0;
-				for( j = 0; j < dim; j++ )
-				{
-					ij = ip + j;
-					if( G[ ij ] )
+	constexpr int max_sweeps = 5000;
+	const double roundoff = 64.0 * dim * std::numeric_limits<double>::epsilon();
+	const double step_tolerance = std::max(threshold, roundoff);
+	// Even a loose stopping tolerance should return a graph-constrained precision.
+	const double graph_tolerance = std::max(roundoff, std::min(threshold, 1e-8));
+	bool converged = false;
+	for (int sweep = 0; sweep < max_sweeps; ++sweep)
+	{
+		if (sweep % 32 == 0 && (sweep > 0 || !caller_holds_rng))
+			check_projection_interrupt(caller_holds_rng);
+
+		double max_change = 0.0;
+		for (int j = 0; j < dim; ++j)
+		{
+			const int offset = j * dim;
+			int degree = 0;
+			if (!size_node || size_node[j] > 0)
+				for (int k = 0; k < dim; ++k)
+					if (k != j && G[offset + k])
 					{
-						sigma_start_N_i[ l ] = sigma_start[ ij ]; 
-						N_i[ l++ ]           = j;
+						neighbors[degree] = k;
+						neighbor_rhs[degree++] = reference[offset + k];
 					}
-					else
-						beta_star[ j ] = 0.0; 
-				}
-				// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-				
-				sub_matrix_upper( sigma, &sigma_N_i[0], &N_i[0], &size_node_i, &dim );
-					
-				// A * X = B   for   sigma_start_N_i := (sigma_N_i)^{-1} * sigma_start_N_i
-				F77_NAME(dposv)( &upper, &size_node_i, &one, &sigma_N_i[0], &size_node_i, &sigma_start_N_i[0], &size_node_i, &info FCONE );
 
-				for( j = 0; j < size_node_i; j++ ) beta_star[ N_i[ j ] ] = sigma_start_N_i[ j ];
-	
-				// sigma_i = sigma %*% beta_star
-				F77_NAME(dsymv)( &side, &dim, &alpha, sigma, &dim, &beta_star[0], &one, &beta, &sigma_i[0], &one FCONE );
-				
-				memcpy( sigma + ip, sigma_i, sizeof( double ) * i );	
-				
-				for( j = 0; j < i; j++ )
+			std::fill_n(updated_column, dim, 0.0);
+			if (degree > 0)
+			{
+				sub_matrix_upper(sigma, neighbor_covariance, neighbors, &degree, &dim);
+				int info;
+				F77_NAME(dposv)(&upper, &degree, &one_rhs, neighbor_covariance, &degree,
+				                neighbor_rhs, &degree, &info FCONE);
+				if (info != 0)
+					return "Could not solve a G-Wishart projection system";
+				std::fill_n(coefficients, dim, 0.0);
+				for (int k = 0; k < degree; ++k)
+					coefficients[neighbors[k]] = neighbor_rhs[k];
+				F77_NAME(dsymv)(&upper, &dim, &one, sigma, &dim, coefficients, &one_rhs,
+				                &zero, updated_column, &one_rhs FCONE);
+			}
+			for (int k = 0; k < dim; ++k)
+				if (k != j)
 				{
-					ij         = j * dim + i;
-					mean_diff += fabs( static_cast<double>( sigma[ ij ] - sigma_i[ j ] ) );
-//					temp      = fabs( static_cast<double>( sigma[ ij ] - sigma_i[ j ] ) );
-//					max_diff  = ( temp > max_diff ) ? temp : max_diff; 					
-
-					sigma[ ij ] = sigma_i[ j ];
+					const double updated = updated_column[k];
+					if (!std::isfinite(updated))
+						return "The G-Wishart projection produced a nonfinite covariance";
+					max_change = std::max(max_change, std::abs(updated - sigma[offset + k]));
+					sigma[offset + k] = sigma[k * dim + j] = updated;
 				}
-				
-				i1 = i + 1;
-				memcpy( sigma + ip + i1, sigma_i + i1, sizeof( double ) * ( dim - i1 ) );	
-
-				for( j = i1; j < dim; j++ )
-				{
-					ij         = j * dim + i;
-					mean_diff += fabs( static_cast<double>( sigma[ ij ] - sigma_i[ j ] ) );
-//					temp      = fabs( static_cast<double>( sigma[ ij ] - sigma_i[ j ] ) );
-//					max_diff  = ( temp > max_diff ) ? temp : max_diff; 					
-
-					sigma[ ij ] = sigma_i[ j ];
-				}
-			}else{					
-				for( j = 0; j < i; j++ )
-				{
-					ij         = j * dim + i;
-				    mean_diff += fabs( static_cast<double>( sigma[ ij ] ) );
-//				    temp     = fabs( static_cast<double>( sigma[ ij ] ) );
-//					max_diff = ( temp > max_diff ) ? temp : max_diff; 					
-
-					sigma[ ij ]     = 0.0;
-					sigma[ ip + j ] = 0.0;
-				}
-				
-				for( j = i + 1; j < dim; j++ )
-				{
-					ij         = j * dim + i;
-					mean_diff += fabs( static_cast<double>( sigma[ ij ] ) );
-//					temp     = fabs( static_cast<double>( sigma[ ij ] ) );
-//					max_diff = ( temp > max_diff ) ? temp : max_diff; 					
-
-					sigma[ ij     ] = 0.0;
-					sigma[ ip + j ] = 0.0;				
-				}
-			} 
 		}
-		
-		mean_diff /= pxp;
+		if (max_change > step_tolerance)
+			continue;
+		if (!invert_gwish_precision(sigma, K, dim))
+			return "Could not invert the projected G-Wishart covariance";
+
+		for (int j = 0; j < dim; ++j)
+			updated_column[j] = std::sqrt(K[j * dim + j]);
+		double graph_residual = 0.0;
+		for (int j = 1; j < dim; ++j)
+			for (int i = 0; i < j; ++i)
+				if (!G[j * dim + i])
+					graph_residual = std::max(graph_residual,
+						std::abs(K[j * dim + i]) / updated_column[i] / updated_column[j]);
+
+		if (graph_residual <= graph_tolerance)
+		{
+			converged = true;
+			break;
+		}
+		if (max_change == 0.0)
+			break;
 	}
-	
-	memcpy( &sigma_start[0], sigma, sizeof( double ) * pxp );	 	
-	
-	inverse( &sigma_start[0], K, &dim );
-	// creating an identity matrix
-	//#pragma omp parallel for
-	//for( i = 0; i < dim; i++ )
-	//	for( int j = 0; j < dim; j++ )
-	//		K[ j * dim + i ] = ( i == j );
-	
-	// LAPACK function: computes solution to A * X = B, where A is symmetric positive definite matrix
-	//F77_NAME(dposv)( &upper, &dim, &dim, &sigma_start[0], &dim, K, &dim, &info );
+	if (!converged)
+		return "The G-Wishart projection did not converge to a graph-constrained precision";
+
+	for (int j = 0; j < dim; ++j)
+		for (int i = 0; i <= j; ++i)
+		{
+			const double scale = deviations[i] * deviations[j];
+			const double covariance = sigma[j * dim + i] * scale;
+			const double precision = K[j * dim + i] / scale;
+			if (!std::isfinite(covariance) || !std::isfinite(precision) ||
+			    (i == j && (!(covariance > 0.0) || !(precision > 0.0))))
+				return "The G-Wishart draw is outside the representable numerical range";
+			sigma[j * dim + i] = sigma[i * dim + j] = covariance;
+			K[j * dim + i] = K[i * dim + j] = precision;
+		}
+	std::copy_n(K, matrix_size, scratch);
+	int info;
+	F77_NAME(dpotrf)(&upper, &dim, scratch, &dim, &info FCONE);
+	return info == 0 ? nullptr : "The projected G-Wishart precision is not positive definite";
+}
+
+extern "C" void rgwish_c_real(int G[], double Ts[], double K[], double *b, int *p,
+                             double *threshold)
+{
+	const int dim = *p;
+	check_wishart_parameters(*b, dim);
+	const int matrix_size = dim * dim;
+	double *sigma = reinterpret_cast<double *>(R_alloc(matrix_size, sizeof(double)));
+	double *reference = reinterpret_cast<double *>(R_alloc(matrix_size, sizeof(double)));
+	double *scratch = reinterpret_cast<double *>(R_alloc(matrix_size, sizeof(double)));
+	double *coefficients = reinterpret_cast<double *>(R_alloc(dim, sizeof(double)));
+	double *updated_column = reinterpret_cast<double *>(R_alloc(dim, sizeof(double)));
+	double *neighbor_rhs = reinterpret_cast<double *>(R_alloc(dim, sizeof(double)));
+	double *neighbor_covariance = reinterpret_cast<double *>(R_alloc(matrix_size, sizeof(double)));
+	int *neighbors = reinterpret_cast<int *>(R_alloc(dim, sizeof(int)));
+	const char *projection_error = draw_projected_wishart(G, nullptr, Ts, K, sigma, *b, dim, *threshold,
+	                                                     reference, scratch, coefficients, updated_column,
+	                                                     neighbor_rhs, neighbor_covariance, neighbors, false);
+	if (projection_error)
+		Rf_error("%s", projection_error);
+}
+
+void rgwish_c(int G[], double Ts[], double K[], int *b, int *p, double *threshold)
+{
+	double shape = *b;
+	rgwish_c_real(G, Ts, K, &shape, p, threshold);
+}
+
+// The MCMC caller supplies scratch storage and owns R's RNG state.
+void rgwish_sigma_real(const int G[], const int size_node[], double Ts[], double K[], double sigma[],
+                       double b_star, int dim, double threshold, double sigma_start[], double inv_C[],
+                       double beta_star[], double sigma_i[], vector<double> &sigma_start_N_i,
+                       vector<double> &sigma_N_i, vector<int> &N_i)
+{
+	const char *projection_error = draw_projected_wishart(G, size_node, Ts, K, sigma, b_star, dim, threshold,
+	                                                     sigma_start, inv_C, beta_star, sigma_i,
+	                                                     sigma_start_N_i.data(), sigma_N_i.data(), N_i.data(), true);
+	if (projection_error)
+	{
+		PutRNGstate();
+		Rf_error("%s", projection_error);
+	}
+}
+
+void rgwish_sigma(int G[], int size_node[], double Ts[], double K[], double sigma[],
+                  int *b_star, int *p, double *threshold,
+                  double sigma_start[], double inv_C[], double beta_star[], double sigma_i[],
+                  vector<double> &sigma_start_N_i, vector<double> &sigma_N_i, vector<int> &N_i)
+{
+	rgwish_sigma_real(G, size_node, Ts, K, sigma, *b_star, *p, *threshold, sigma_start, inv_C,
+	                  beta_star, sigma_i, sigma_start_N_i, sigma_N_i, N_i);
+}
+
+void update_gwish_edge(int G[], int size_node[], double K[], double sigma[],
+                       const double Ds[], double copyK[], int i, int j,
+                       double b_star, int dim)
+{
+	const int ij = j * dim + i;
+	const int jj = j * dim + j;
+	const double Dsjj = Ds[jj];
+	const bool birth = G[ij] == 0;
+	int minor_dim = dim - 1, one = 1, info;
+	char upper = 'U', transpose = 'T', nonunit = 'N';
+
+	vector<int> retained(minor_dim);
+	for (int k = 0; k < minor_dim; ++k)
+		retained[k] = k < j ? k : k + 1;
+	sub_matrix_upper(K, copyK, retained.data(), &minor_dim, &dim);
+	F77_NAME(dpotrf)(&upper, &minor_dim, copyK, &minor_dim, &info FCONE);
+	if (info != 0)
+		Rf_error("Could not factor the precision submatrix for a G-Wishart edge update");
+
+	// If K[-j,-j] = U' U, transform column j with U^{-T}.
+	vector<double> column(minor_dim);
+	sub_row_mins(K, column.data(), &j, &dim);
+	column[i] = 0.0;  // i < j, so omitting j leaves the edge at index i.
+	F77_NAME(dtrsv)(&upper, &transpose, &nonunit, &minor_dim, copyK, &minor_dim,
+	                column.data(), &one FCONE FCONE FCONE);
+
+	double edge = 0.0;
+	if (birth)
+	{
+		vector<double> direction(minor_dim, 0.0);
+		direction[i] = 1.0;
+		F77_NAME(dtrsv)(&upper, &transpose, &nonunit, &minor_dim, copyK, &minor_dim,
+		                direction.data(), &one FCONE FCONE FCONE);
+		const double qii = F77_NAME(ddot)(&minor_dim, direction.data(), &one, direction.data(), &one);
+		const double qiz = F77_NAME(ddot)(&minor_dim, direction.data(), &one, column.data(), &one);
+		edge = -(qiz + Ds[ij] / Dsjj) / qii + (norm_rand() / sqrt(Dsjj)) / sqrt(qii);
+		F77_NAME(daxpy)(&minor_dim, &edge, direction.data(), &one, column.data(), &one);
+	}
+
+	const double schur = Rf_rgamma(0.5 * b_star, 2.0 / Dsjj);
+	const double quadratic = F77_NAME(ddot)(&minor_dim, column.data(), &one, column.data(), &one);
+	const double diagonal = schur + quadratic;
+	if (!(diagonal > quadratic) || !std::isfinite(diagonal))
+		Rf_error("Invalid Schur complement in G-Wishart edge update");
+	K[ij] = K[i * dim + j] = edge;
+	K[jj] = diagonal;
+	if (!invert_gwish_precision(K, sigma, dim))
+		Rf_error("Could not invert the precision matrix after a G-Wishart edge update");
+
+	G[ij] = G[i * dim + j] = birth;
+	const int degree_change = birth ? 1 : -1;
+	size_node[i] += degree_change;
+	size_node[j] += degree_change;
+}
+
+static bool invert_spd_upper(double matrix[], int dim)
+{
+	char upper = 'U';
+	int info;
+	F77_NAME(dpotrf)(&upper, &dim, matrix, &dim, &info FCONE);
+	if (info != 0)
+		return false;
+	F77_NAME(dpotri)(&upper, &dim, matrix, &dim, &info FCONE);
+	if (info != 0)
+		return false;
+
+	for (int j = 0; j < dim; ++j)
+	{
+		if (!(matrix[j * dim + j] > 0.0))
+			return false;
+		for (int i = 0; i <= j; ++i)
+		{
+			if (!std::isfinite(matrix[j * dim + i]))
+				return false;
+			matrix[i * dim + j] = matrix[j * dim + i];
+		}
+	}
+	return true;
+}
+
+bool invert_gwish_precision(const double K[], double sigma[], int dim)
+{
+	memcpy(sigma, K, sizeof(double) * dim * dim);
+	return invert_spd_upper(sigma, dim);
+}
+
+void refresh_gwish_precision(const int G[], double K[], double sigma[],
+                              const double Ds[], double b_star, int dim)
+{
+	int minor_dim = dim - 1, one = 1;
+	char upper = 'U', transpose = 'T', no_transpose = 'N', nonunit = 'N';
+	const double cancellation_limit = sqrt(std::numeric_limits<double>::epsilon());
+	vector<int> retained(minor_dim), neighbors;
+	neighbors.reserve(minor_dim);
+	vector<double> minor_inverse, active_factor, scaled_column(minor_dim);
+	vector<double> normal_draw(minor_dim), column(minor_dim), product(minor_dim);
+	bool has_edges = false;
+
+	for (int j = 0; j < dim; ++j)
+	{
+		const int jj = j * dim + j;
+		const double Dsjj = Ds[jj];
+		neighbors.clear();
+		for (int i = 0; i < minor_dim; ++i)
+		{
+			retained[i] = i < j ? i : i + 1;
+			if (G[j * dim + retained[i]])
+				neighbors.push_back(i);
+		}
+
+		int degree = static_cast<int>(neighbors.size());
+		if (degree == 0)
+		{
+			// An isolated node has an independent Gamma precision diagonal.
+			const double draw = Rf_rgamma(0.5 * b_star, 2.0 / Dsjj);
+			if (!(draw > 0.0) || !std::isfinite(draw) || !std::isfinite(1.0 / draw))
+				Rf_error("Invalid diagonal in G-Wishart Gibbs update");
+			K[jj] = draw;
+			sigma[jj] = 1.0 / draw;
+			continue;
+		}
+		has_edges = true;
+
+		// Recover K[-j,-j]^{-1} by removing column j from the covariance.
+		minor_inverse.resize(minor_dim * minor_dim);
+		active_factor.resize(degree * degree);
+		const double scale = sqrt(sigma[jj]);
+		for (int i = 0; i < minor_dim; ++i)
+			scaled_column[i] = sigma[j * dim + retained[i]] / scale;
+		bool cached_inverse_ok = true;
+		for (int col = 0; col < minor_dim; ++col)
+		{
+			const int offset = retained[col] * dim;
+			for (int row = 0; row <= col; ++row)
+				minor_inverse[col * minor_dim + row] =
+					std::fma(-scaled_column[col], scaled_column[row], sigma[offset + retained[row]]);
+			cached_inverse_ok = cached_inverse_ok &&
+				minor_inverse[col * minor_dim + col] > cancellation_limit * sigma[offset + retained[col]];
+		}
+
+		const auto factor_active_block = [&]() {
+			for (int col = 0; col < degree; ++col)
+				for (int row = 0; row <= col; ++row)
+					active_factor[col * degree + row] =
+						minor_inverse[neighbors[col] * minor_dim + neighbors[row]];
+			int info;
+			F77_NAME(dpotrf)(&upper, &degree, active_factor.data(), &degree, &info FCONE);
+			return info == 0;
+		};
+
+		if (!cached_inverse_ok || !factor_active_block())
+		{
+			sub_matrix_upper(K, minor_inverse.data(), retained.data(), &minor_dim, &dim);
+			if (!invert_spd_upper(minor_inverse.data(), minor_dim) || !factor_active_block())
+				Rf_error("Could not factor a G-Wishart Gibbs conditional precision");
+		}
+
+		// Use the active inverse minor's Cholesky factor and scale by Ds[j,j].
+		const double sqrt_Dsjj = sqrt(Dsjj);
+		for (int i = 0; i < degree; ++i)
+			normal_draw[i] = -Ds[j * dim + retained[neighbors[i]]] / sqrt_Dsjj;
+		F77_NAME(dtrsv)(&upper, &transpose, &nonunit, &degree, active_factor.data(), &degree,
+		                normal_draw.data(), &one FCONE FCONE FCONE);
+
+		double quadratic = 0.0;
+		for (int i = 0; i < degree; ++i)
+		{
+			normal_draw[i] = (normal_draw[i] + norm_rand()) / sqrt_Dsjj;
+			quadratic += normal_draw[i] * normal_draw[i];
+		}
+		F77_NAME(dtrsv)(&upper, &no_transpose, &nonunit, &degree, active_factor.data(), &degree,
+		                normal_draw.data(), &one FCONE FCONE FCONE);
+
+		const double schur = Rf_rgamma(0.5 * b_star, 2.0 / Dsjj);
+		const double diagonal = schur + quadratic;
+		if (!(diagonal > quadratic) || !std::isfinite(diagonal) || !std::isfinite(1.0 / schur))
+			Rf_error("Invalid Schur complement in G-Wishart Gibbs update");
+		std::fill(column.begin(), column.end(), 0.0);
+		for (int i = 0; i < degree; ++i)
+			column[neighbors[i]] = normal_draw[i];
+		for (int i = 0; i < minor_dim; ++i)
+			K[j * dim + retained[i]] = K[retained[i] * dim + j] = column[i];
+		K[jj] = diagonal;
+
+		// Update the covariance for the next column with the block inverse formula.
+		double alpha = 1.0, beta = 0.0;
+		F77_NAME(dsymv)(&upper, &minor_dim, &alpha, minor_inverse.data(), &minor_dim,
+		                column.data(), &one, &beta, product.data(), &one FCONE);
+		const double sqrt_schur = sqrt(schur);
+		for (int i = 0; i < minor_dim; ++i)
+		{
+			sigma[j * dim + retained[i]] = sigma[retained[i] * dim + j] = -product[i] / schur;
+			product[i] /= sqrt_schur;
+		}
+		sigma[jj] = 1.0 / schur;
+		for (int col = 0; col < minor_dim; ++col)
+			for (int row = 0; row <= col; ++row)
+				sigma[retained[col] * dim + retained[row]] = sigma[retained[row] * dim + retained[col]] =
+					std::fma(product[col], product[row], minor_inverse[col * minor_dim + row]);
+	}
+
+	// Recompute the covariance once per sweep to limit accumulated roundoff.
+	if (has_edges && !invert_gwish_precision(K, sigma, dim))
+		Rf_error("Could not invert the precision matrix after a G-Wishart Gibbs sweep");
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
@@ -308,135 +499,99 @@ void rgwish_sigma( int G[], int size_node[], double Ts[], double K[], double sig
 // which is for calculating Normalizing constant of G-Wishart distribution 
 // based on Monto Carlo algorithm
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-void log_exp_mc( int G[], int nu[], int *b, double H[], int *check_H, int *mc, int *p, double f_T[] )
+extern "C" void log_exp_mc_real(int G[], int nu[], double *b, double H[],
+                                int *check_H, int *mc, int *p, double f_T[])
 {
-	int iter, i, j, ij, h, r, mc_iter = *mc, dim = *p, pxp = dim * dim, b_c = *b;
-	
-	double sumPsi, sumPsiH, sumPsiHi, sumPsiHj;
-	double max_numeric_limits_ld = numeric_limits<double>::max() / 1000;
-	double min_numeric_limits_ld = numeric_limits<double>::min() * 1000;
-	
-	vector<double> psi( pxp, 0.0 );      
+	const int dim = *p;
+	if (dim < 1 || dim > std::numeric_limits<int>::max() / dim || *mc < 1)
+		Rf_error("Invalid dimension or iteration count in G-Wishart Monte Carlo normalization");
+	if (!std::isfinite(*b) || *b < 3.0)
+		Rf_error("Invalid shape in G-Wishart Monte Carlo normalization");
+	for (int i = 0; i < dim; ++i)
+		if (nu[i] < 0 || nu[i] >= dim)
+			Rf_error("Invalid graph degree in G-Wishart Monte Carlo normalization");
 
+	const bool identity = *check_H == 1;
+	double *psi = reinterpret_cast<double *>(R_alloc(static_cast<size_t>(dim) * dim, sizeof(double)));
+	// Compute one entry of the product psi * H, using only completed columns.
+	const auto transformed_entry = [&](int row, int col, int last_col) {
+		double value = 0.0;
+		for (int k = row; k <= last_col; ++k)
+			value += psi[k * dim + row] * H[col * dim + k];
+		return value;
+	};
+
+	R_CheckUserInterrupt();
 	GetRNGstate();
-	if( *check_H == 1 )
-	{ 
-		for( iter = 0; iter < mc_iter; iter++ ) 
+	for (int iter = 0; iter < *mc; ++iter)
+	{
+		if (iter > 0 && iter % 64 == 0)
 		{
-			for( i = 0; i < dim; i++ )
-				psi[ i * dim + i ] = sqrt( Rf_rgamma( ( b_c + nu[ i ] ) / 2.0, 2.0 ) );
-				//psi[i * dim + i] = sqrt( rchisq( b_c + nu[i] ) );
-
-			for( i = 0; i < dim - 1; i++ ) 
-				for( j = i + 1; j < dim; j++ ) 
-				{
-					ij = j * dim + i;
-					//if( G[ij] == 1 ) psi[ij] = rnorm( 0, 1 ); else psi[ij] = 0.0;
-					psi[ ij ] = ( G[ ij ] == 1 ) ? norm_rand() : 0.0;
-				}
-			
-			for( i = 0; i < dim - 1; i++ ) 
-				for( j = i + 1; j < dim; j++ ) 
-				{
-					ij = j * dim + i;
-					
-					if( G[ ij ] == 0 )
-					{
-						psi[ ij ] = 0.0; // it's not necessary
-						if( i > 0 )  
-						{
-							sumPsi = 0.0;
-							//sum( psi[ 1 : ( i - 1 ), i ] * psi[ 1 : ( i - 1 ), j ] )
-							// for( h = 0; h < ( i - 1 ); h++ )
-							for( h = 0; h < i; h++ )
-							{
-								if( sumPsi == R_PosInf ) sumPsi = max_numeric_limits_ld;	
-								if( sumPsi == R_NegInf ) sumPsi = min_numeric_limits_ld;	
-								sumPsi += ( psi[ i * dim + h ] * psi[ j * dim + h ] );
-							}
-							
-							//psi[i, j] <- - sum( psi[ 1 : ( i - 1 ), i ] * psi[ 1 : ( i - 1 ), j ] ) / psi[i, i]
-							psi[ ij ] = - sumPsi / psi[ i * dim + i ];
-						}
-						
-						if( psi[ ij ] == R_PosInf ) psi[ ij ] = max_numeric_limits_ld;	
-						if( psi[ ij ] == R_NegInf ) psi[ ij ] = min_numeric_limits_ld;	
-												
-						//f_T[k] <- f_T[k] + psi[i, j] ^ 2
-						f_T[ iter ] += ( psi[ ij ] * psi[ ij ] ); 
-					}
-				}
-		
-			// checking Inf values
-			if( f_T[ iter ] == R_PosInf ) f_T[ iter ] = max_numeric_limits_ld;			
-		} 
-	}else{
-		for( iter = 0; iter < mc_iter; iter++ ) 
-		{
-			for( i = 0; i < dim; i++ )
-				psi[ i * dim + i ] = sqrt( Rf_rgamma( ( b_c + nu[ i ] ) / 2.0, 2.0 ) );
-				//psi[i * dim + i] = sqrt( rchisq( b_c + nu[i] ) );
-
-			for( i = 0; i < dim - 1; i++ ) 
-				for( j = i + 1; j < dim; j++ ) 
-				{
-					ij = j * dim + i;
-					//if( G[ij] == 1 ) psi[ij] = rnorm( 0, 1 ); elsepsi[ij] = 0.0;
-					psi[ ij ] = ( G[ ij ] == 1 ) ? norm_rand() : 0.0;
-				}
-			
-			for( i = 0; i < dim - 1; i++ ) 
-				for( j = i + 1; j < dim; j++ ) 
-				{
-					ij = j * dim + i;
-					
-					if( G[ ij ] == 0 )
-					{
-						//psi[i, j] = - sum( psi[ i, i : ( j - 1 ) ] * H[ i : ( j - 1 ), j ] )
-						sumPsiH = 0.0;
-						for( h = i; h < j; h++ )
-						{
-							if( sumPsiH == R_PosInf ) sumPsiH = max_numeric_limits_ld;	
-							if( sumPsiH == R_NegInf ) sumPsiH = min_numeric_limits_ld;	
-							sumPsiH += ( psi[ h * dim + i ] * H[ j * dim + h ] ); 
-						}
-						psi[ ij ] = - sumPsiH;
-						
-						if( i > 0 )  //if( i > 1 )
-							for( r = 0; r < i; r++ ) //for( r in 1 : ( i - 1 ) )
-							{
-								//sum( psi[ r, r : i ] * H[ r : i, i ] )
-								sumPsiHi = 0.0;
-								for( h = r; h < i + 1; h++  )
-								{
-									if( sumPsiHi == R_PosInf ) sumPsiHi = max_numeric_limits_ld;	
-									if( sumPsiHi == R_NegInf ) sumPsiHi = min_numeric_limits_ld;	
-									sumPsiHi += ( psi[ h * dim + r ] * H[ i * dim + h ] );	
-								}
-									
-								//sum( psi[ r, r : j ] * H[ r : j, j ] ) )
-								sumPsiHj = 0.0;
-								for( h = r; h < j + 1; h++  )
-									sumPsiHj += ( psi[ h * dim + r ] * H[ j * dim + h ] );
-								
-								//psi[i, j] <- psi[i, j] - ( ( sum( psi[ r, r : i ] * H[ r : i, i ] ) ) * ( sum( psi[ r, r : j ] * H[ r : j, j ] ) ) ) / ( psi[i, i] )
-								psi[ ij ] -= ( sumPsiHi * sumPsiHj ) / psi[ i * dim + i ];
-							}
-
-						if( psi[ ij ] == R_PosInf ) psi[ ij ] = max_numeric_limits_ld;	
-						if( psi[ ij ] == R_NegInf ) psi[ ij ] = min_numeric_limits_ld;	
-
-						//f_T[k] <- f_T[k] + psi[i, j] ^ 2
-						f_T[ iter ] += ( psi[ ij ] * psi[ ij ] ); 
-					}
-				}
-		
-			// checking Inf values
-			if( f_T[ iter ] == R_PosInf ) f_T[ iter ] = max_numeric_limits_ld;			
+			PutRNGstate();
+			R_CheckUserInterrupt();
+			GetRNGstate();
 		}
+
+		for (int i = 0; i < dim; ++i)
+		{
+			const double diagonal = sqrt(Rf_rgamma(*b / 2.0 + nu[i] / 2.0, 2.0));
+			if (!(diagonal > 0.0) || !std::isfinite(diagonal))
+			{
+				PutRNGstate();
+				Rf_error("Non-finite Cholesky diagonal in G-Wishart Monte Carlo normalization");
+			}
+			psi[i * dim + i] = diagonal;
+		}
+		for (int i = 0; i < dim - 1; ++i)
+			for (int j = i + 1; j < dim; ++j)
+				psi[j * dim + i] = G[j * dim + i] == 1 ? norm_rand() : 0.0;
+
+		double penalty = f_T[iter];
+		for (int i = 0; i < dim - 1 && std::isfinite(penalty); ++i)
+		{
+			const double diagonal = psi[i * dim + i];
+			for (int j = i + 1; j < dim && std::isfinite(penalty); ++j)
+			{
+				const int ij = j * dim + i;
+				if (G[ij] != 0)
+					continue;
+
+				double completed;
+				if (identity)
+				{
+					double sum = 0.0;
+					for (int k = 0; k < i; ++k)
+						sum += psi[i * dim + k] * psi[j * dim + k];
+					completed = -sum / diagonal;
+				}
+				else
+				{
+					completed = -transformed_entry(i, j, j - 1);
+					for (int row = 0; row < i; ++row)
+						completed -= (transformed_entry(row, i, i) / diagonal) *
+						             transformed_entry(row, j, j);
+				}
+
+				if (!std::isfinite(completed))
+				{
+					PutRNGstate();
+					Rf_error("Non-finite Cholesky completion in G-Wishart Monte Carlo normalization");
+				}
+				psi[ij] = completed;
+				// If the squared penalty exceeds the numeric range its weight is zero.
+				penalty += completed * completed;
+			}
+		}
+		f_T[iter] = penalty;
 	}
-	PutRNGstate();	
-} 
+	PutRNGstate();
+}
+
+void log_exp_mc(int G[], int nu[], int *b, double H[], int *check_H, int *mc, int *p, double f_T[])
+{
+	double real_b = *b;
+	log_exp_mc_real(G, nu, &real_b, H, check_H, mc, p, f_T);
+}
       
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
      

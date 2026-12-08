@@ -63,8 +63,8 @@ Nakagawa, T. and Osaki, S. (1975). The Discrete Weibull Distribution. \emph{IEEE
 \seealso{ \code{\link[stats]{dweibull}}, \code{\link[BDgraph]{bdw.reg}}, \link[BDgraph]{bdgraph.dw} }
 
 \examples{
-n    = 1000
-q    = 0.4
+n = 1000
+q = 0.4
 beta = 0.8
 
 set.seed(7)

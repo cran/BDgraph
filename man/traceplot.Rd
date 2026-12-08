@@ -8,7 +8,7 @@ Trace plot for graph size for the objects of \code{S3} class "\code{bdgraph}", f
 It is a tool for monitoring the convergence of the sampling algorithms, BDMCMC and RJMCMC.
 }
 
-\usage{ traceplot (bdgraph.obj, acf = FALSE, pacf = FALSE, main = NULL, ...) }
+\usage{ traceplot(bdgraph.obj, acf = FALSE, pacf = FALSE, main = NULL, ...) }
 
 \arguments{
   \item{bdgraph.obj}{ object of \code{S3} class "\code{bdgraph}", from function \code{\link[BDgraph]{bdgraph}}. 

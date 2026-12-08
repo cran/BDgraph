@@ -40,7 +40,7 @@ bdgraph.obj <- bdgraph(data = data.sim)
 
 covariance(bdgraph.obj) # Estimated covariance matrix
   
-data.sim$sigma   # True covariance matrix
+data.sim$sigma # True covariance matrix
 }
 }
 

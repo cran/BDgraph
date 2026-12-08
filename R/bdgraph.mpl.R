@@ -12,303 +12,257 @@
 #     BDMCMC algorithm for graphical models based on marginal pseudo-likelihood
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-bdgraph.mpl = function( data, n = NULL, method = "ggm", transfer = TRUE, algorithm = "bdmcmc", 
-					iter = 5000, burnin = iter / 2, g.prior = 0.2, g.start = "empty", 
-					jump = NULL, alpha = 0.5, save = FALSE, 
-					cores = NULL, operator = "or", verbose = TRUE )
+bdgraph.mpl = function(data, n = NULL, method = "ggm", transfer = TRUE, algorithm = "bdmcmc",
+                        iter = 5000, burnin = iter / 2, g.prior = 0.2, g.start = "empty",
+                        jump = NULL, alpha = 0.5, save = FALSE,
+                        cores = NULL, operator = "or", verbose = TRUE)
 {
-    if( iter < burnin ) 
-		stop( " 'iter' must be higher than 'burnin'" )
-    burnin = floor( burnin )
+    if (!is.character(method) || length(method) != 1L ||
+        !method %in% c("ggm", "dgm", "dgm-binary"))
+        stop("'method' must be 'ggm', 'dgm', or 'dgm-binary'")
+    if (!is.character(algorithm) || length(algorithm) != 1L ||
+        !algorithm %in% c("bdmcmc", "rjmcmc", "hc"))
+        stop("'algorithm' must be 'bdmcmc', 'rjmcmc', or 'hc'")
+    if (method == "ggm" && algorithm == "hc")
+        stop("'algorithm = \"hc\"' requires 'method = \"dgm\"' or 'method = \"dgm-binary\"'")
 
-    if( is.numeric( verbose ) )
+    if (is.numeric(verbose) && !is.complex(verbose))
     {
-        if( ( verbose < 1 ) | ( verbose > 100 ) ) 
-            stop( "'verbose' (for numeric case) must be between ( 1, 100 )" )
-        
-        trace_mcmc = floor( verbose )
+        if (length(verbose) != 1L || !is.finite(verbose) || verbose < 1 || verbose > 100)
+            stop("Numeric 'verbose' must be between 1 and 100")
+        trace_mcmc = as.integer(verbose)
         verbose = TRUE
-    }else{
-        trace_mcmc = ifelse( verbose == TRUE, 10, iter + 1000 )
+    } else {
+        if (!is.logical(verbose) || length(verbose) != 1L || is.na(verbose))
+            stop("'verbose' must be TRUE, FALSE, or a number between 1 and 100")
+        trace_mcmc = if (verbose) 10L else 0L
     }
-         
-	if( inherits( data, "sim" ) ) 
-	    data <- data $ data
-	
-    colnames_data = colnames( data )
 
-	if( !is.matrix( data ) & !is.data.frame( data ) ) 
-	    stop( "Data must be a matrix or dataframe" )
-	
-	if( is.data.frame( data ) ) data <- data.matrix( data )
-	
-	if( any( is.na( data ) ) ) 
-	    stop( "'bdgraph.mpl()' does not deal with missing values. You could use 'bdgraph()' function with option method = 'gcgm'" )	
-		
-	p <- ncol( data )
-	if( p < 3 ) 
-	    stop( "Number of variables/nodes ('p') must be more than 2" )
-	
-	if( is.null( n ) ) 
-	    n <- nrow( data )
-	
-    if( ( is.null( cores ) ) & ( p < 16 ) ) 
-        cores = 1
-        
-    cores = BDgraph::get_cores( cores = cores, verbose = verbose )
-	
-	if( method == "ggm" ) 
-	{
-		if( isSymmetric( data ) )
-		{
-			if ( is.null( n ) ) 
-			    stop( "Please specify the number of observations 'n'" )
-			
-		    cat( "Input is identified as the covariance matrix \n" )
-			S <- data
-		}else{
- 			S <- t( data ) %*% data
-		}
-	}
-   
-	if( ( method == "dgm" ) || ( method == "dgm-binary" ) ) 
-	{
-		if( transfer == TRUE ) 
-		    data = transfer( r_data = data )  
-	
-		p         = ncol( data ) - 1
-		freq_data = data[ , p + 1 ]
-		data      = data[ , -( p + 1 ) ]
-		n         = sum( freq_data )
-	
-		max_range_nodes = apply( data, 2, max )
-		max_range_nodes = max_range_nodes + 1
-		length_f_data   = length( freq_data )	
-	}
-	
-	if( method == "dgm-binary" )
-		if( ( min( data ) != 0 ) || ( max( data ) != 1 ) ) 
-		    stop( "For the case 'method = \"dgm-binary\"', data must be binary, 0 or 1" )
-	
-	g_prior = BDgraph::get_g_prior( g.prior = g.prior, p = p )
-	G       = BDgraph::get_g_start( g.start = g.start, g_prior = g_prior, p = p )
-	
-	if( save == TRUE )
-	{
-		qp1           = ( p * ( p - 1 ) / 2 ) + 1
-		string_g      = paste( c( rep( 0, qp1 ) ), collapse = '' )
-		sample_graphs = c( rep ( string_g, iter - burnin ) )  # vector of numbers like "10100" 
-		graph_weights = c( rep ( 1, iter - burnin ) )         # waiting time for every state
-		all_graphs    = c( rep ( 0, iter - burnin ) )         # vector of numbers like "10100"
-		all_weights   = c( rep ( 1, iter - burnin ) )         # waiting time for every state		
-		size_sample_g = 0
-	}else{
-		p_links = matrix( 0, p, p )
-	}
+    if (inherits(data, "sim")) data = data$data
+    if (!is.matrix(data) && !is.data.frame(data))
+        stop("'data' must be a matrix or data frame")
+    if (nrow(data) == 0L) stop("'data' must contain at least one observation")
+    if (anyNA(data))
+        stop("'bdgraph.mpl()' does not deal with missing values. You could use 'bdgraph()' with method = 'gcgm'")
 
-    if( ( verbose == TRUE ) && ( save == TRUE ) && ( p > 50 & iter > 20000 ) )
+    discrete = method != "ggm"
+    binary = method == "dgm-binary"
+    if (discrete && (!is.logical(transfer) || length(transfer) != 1L || is.na(transfer)))
+        stop("'transfer' must be TRUE or FALSE")
+
+    p = ncol(data) - as.integer(discrete && !transfer)
+    if (p < 3L) stop("Number of variables/nodes ('p') must be more than 2")
+    if (as.double(p) * p > .Machine$integer.max || as.double(nrow(data)) * ncol(data) > .Machine$integer.max)
+        stop("'data' is too large for the native samplers")
+    labels = colnames(data)[seq_len(p)]
+    graph_dimnames = if (!is.null(labels)) list(labels, labels)
+
+    if (is.data.frame(data))
     {
-        cat( "  WARNING: Memory needs to run this function is around: " )
-        print( ( iter - burnin ) * utils::object.size( string_g ), units = "auto" ) 
-    } 
+        converted = data.matrix(data)
+        if (discrete)
+        {
+            for (j in seq_len(p))
+            {
+                column = data[[j]]
+                if (!is.factor(column) && !is.character(column)) next
+                if (binary)
+                {
+                    values = as.character(column)
+                    if (!all(values %in% c("0", "1")))
+                        stop("For 'method = \"dgm-binary\"', data must be binary, 0 or 1")
+                    converted[, j] = as.integer(values)
+                } else {
+                    converted[, j] = converted[, j] - 1L
+                }
+            }
+            freq_column = if (!transfer) data[[p + 1L]]
+            if (!transfer && !is.numeric(freq_column) && !is.logical(freq_column))
+                stop("Discrete frequencies must be nonnegative whole numbers")
+        }
+        data = converted
+    }
+    if ((!is.numeric(data) && !is.logical(data)) || is.complex(data))
+        stop("'data' must contain numeric values")
+    if (any(!is.finite(data))) stop("'data' must contain finite values")
 
-	last_graph = matrix( 0, p, p )
+    if (!discrete)
+    {
+        symmetric = FALSE
+        if (nrow(data) == p)
+        {
+            magnitude = max(abs(data))
+            symmetric = magnitude == 0 || isSymmetric(data / magnitude, check.attributes = FALSE)
+        }
+        if (symmetric && is.null(n)) stop("Please specify the number of observations 'n'")
+        if (is.null(n)) n = nrow(data)
+        if (!is.numeric(n) || is.complex(n) || length(n) != 1L || !is.finite(n) ||
+            n < 1 || n > .Machine$integer.max || n != floor(n))
+            stop("'n' must be a positive whole number in the native integer range")
+        if (!symmetric && n != nrow(data))
+            stop("'n' must match the number of rows in 'data' for 'ggm'")
+        if (symmetric && verbose) cat("Input is identified as the covariance matrix \n")
+        S = if (symmetric) data else crossprod(data)
+        if (any(!is.finite(S))) stop("The Gaussian cross-product matrix must be finite")
+    } else {
+        if (!is.numeric(alpha) || is.complex(alpha) || length(alpha) != 1L ||
+            !is.finite(alpha) || alpha <= 0)
+            stop("'alpha' must be a positive finite number")
+        node_data = data[, seq_len(p), drop = FALSE]
+        if (binary)
+        {
+            if (!all(node_data %in% c(0, 1)))
+                stop("For 'method = \"dgm-binary\"', data must be binary, 0 or 1")
+            max_range_nodes = rep.int(2L, p)
+        } else {
+            if (any(node_data < 0 | node_data >= .Machine$integer.max | node_data != floor(node_data)))
+                stop("For 'method = \"dgm\"', data must be nonnegative whole numbers in the native integer range")
+            max_range_nodes = as.integer(apply(node_data, 2L, max) + 1)
+        }
+        if (!is.finite(lgamma(alpha)) || !is.finite(lgamma(alpha * max(max_range_nodes))))
+            stop("'alpha' is outside the numeric range of the discrete score")
 
-	if( ( is.null( jump ) ) && ( p > 10 & iter > ( 5000 / p ) ) )
-		jump = floor( p / 10 )
-	
-	if( is.null( jump ) ) 
-	    jump = 1
-	
-	if( ( p < 10 ) && ( jump > 1 ) )      cat( " WARNING: the value of jump should be 1. " )
-	if( jump > min( p, sqrt( p * 11 ) ) ) cat( " WARNING: the value of jump should be smaller. " )
-	
-	if( ( verbose == TRUE ) && ( algorithm != "hc" ) )
-		cat( paste( c( iter, " MCMC sampling ... in progress: \n" ), collapse = "" ) ) 
+        prepared = if (transfer) BDgraph::transfer(node_data) else data
+        freq_data = prepared[, p + 1L]
+        if (any(freq_data < 0 | freq_data != floor(freq_data)))
+            stop("Discrete frequencies must be nonnegative whole numbers")
+        n = sum(freq_data)
+        if (n <= 0 || n > .Machine$integer.max)
+            stop("The sum of discrete frequencies must be positive and in the native integer range")
+        data = prepared[, seq_len(p), drop = FALSE]
+        observed = freq_data > 0
+        node_data = data[observed, , drop = FALSE]
+        freq_data = freq_data[observed]
+    }
 
-    print = floor( iter / 20 )
-	
-	# - - - main BDMCMC algorithms implemented in C++ - - - - - - - - - - - - -|
-	if( save == TRUE )
-	{
-		if( ( method == "ggm" ) && ( algorithm == "rjmcmc" ) )
-		{
-			result = .C( "ggm_rjmcmc_mpl_map", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), as.double(S), as.integer(n), as.integer(p),
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g),
-						as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-    
-		if( ( method == "ggm" ) && ( algorithm == "bdmcmc" ) && ( jump == 1 ) )
-		{
-			result = .C( "ggm_bdmcmc_mpl_map", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), as.double(S), as.integer(n), as.integer(p),
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g),
-						as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-    
-		if( ( method == "ggm" ) && ( algorithm == "bdmcmc" ) && ( jump != 1 ) )
-		{
-			counter_all_g = 0
-			result = .C( "ggm_bdmcmc_mpl_map_multi_update", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), as.double(S), as.integer(n), as.integer(p), 
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g), counter_all_g = as.integer(counter_all_g),
-						as.integer(jump), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
+    if (!is.null(cores) && !identical(cores, "all") &&
+        (!is.numeric(cores) || is.complex(cores) || length(cores) != 1L ||
+          !is.finite(cores) || cores < 1 || cores > .Machine$integer.max || cores != floor(cores)))
+        stop("'cores' must be NULL, 'all', or a positive whole number in the native integer range")
+    if (is.null(cores) && p < 16L) cores = 1L
+    BDgraph::get_cores(cores = cores, verbose = verbose)
 
-		if( ( method == "dgm" ) && ( algorithm == "rjmcmc" ) )
-		{
-			result = .C( "dgm_rjmcmc_mpl_map", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.integer(max_range_nodes), as.double(alpha), as.integer(n), as.integer(p),
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g),
-						as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
+    if (algorithm == "hc")
+    {
+        if (!is.character(operator) || length(operator) != 1L || !operator %in% c("or", "and"))
+            stop("'operator' must be 'or' or 'and'")
+        selected_graph = if (binary)
+            hill_climb_mpl_binary(data = node_data, freq_data = freq_data, n = n,
+                                  alpha = alpha, operator = operator, verbose = verbose)
+        else
+            hill_climb_mpl(data = node_data, freq_data = freq_data, n = n,
+                            max_range_nodes = max_range_nodes, alpha = alpha,
+                            operator = operator, verbose = verbose)
+        dimnames(selected_graph) = graph_dimnames
+        return(structure(list(selected_graph = selected_graph, data = data, method = method),
+                           class = "bdgraph"))
+    }
 
-		if( ( method == "dgm" ) && ( algorithm == "bdmcmc" ) && ( jump == 1 ) )
-		{
-			result = .C( "dgm_bdmcmc_mpl_map", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.integer(max_range_nodes), as.double(alpha), as.integer(n), as.integer(p),
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g),
-						as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
+    if (!is.numeric(iter) || is.complex(iter) || length(iter) != 1L || !is.finite(iter) ||
+        !is.numeric(burnin) || is.complex(burnin) || length(burnin) != 1L || !is.finite(burnin))
+        stop("'iter' and 'burnin' must be finite numbers")
+    iter = floor(iter)
+    burnin = floor(burnin)
+    if (iter > .Machine$integer.max || burnin < 0 || burnin >= iter)
+        stop("BDgraph requires 0 <= 'burnin' < 'iter' in the native integer range with at least one retained iteration")
+    if (!is.logical(save) || length(save) != 1L || is.na(save))
+        stop("'save' must be TRUE or FALSE")
 
-		if( ( method == "dgm-binary" ) && ( algorithm == "bdmcmc" ) && ( jump == 1 ) )
-		{
-			result = .C( "dgm_bdmcmc_mpl_binary_map", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.double(alpha), as.integer(n), as.integer(p),
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g),
-						as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
+    g_prior = BDgraph::get_g_prior(g.prior = g.prior, p = p)
+    G = BDgraph::get_g_start(g.start = g.start, g_prior = g_prior, p = p)
+    edges = upper.tri(G)
+    movable = sum(g_prior[edges] > 0 & g_prior[edges] < 1)
+    multi = FALSE
+    if (algorithm == "bdmcmc")
+    {
+        if (is.null(jump)) jump = if (p > 10L && iter > 5000 / p) floor(p / 10) else 1L
+        if (!is.numeric(jump) || is.complex(jump) || length(jump) != 1L ||
+            !is.finite(jump) || jump < 1 || jump > .Machine$integer.max || jump != floor(jump))
+            stop("'jump' must be a positive whole number in the native integer range")
+        jump = min(jump, movable)
+        multi = jump > 1L
+    }
 
-		if( ( method == "dgm" ) && ( algorithm == "bdmcmc" ) && ( jump != 1 ) )
-		{
-			counter_all_g = 0
-			result = .C( "dgm_bdmcmc_mpl_map_multi_update", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.integer(max_range_nodes), as.double(alpha), as.integer(n), as.integer(p), 
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g), counter_all_g = as.integer(counter_all_g),
-						as.integer(jump), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-      
-		if( ( method == "dgm-binary" ) && ( algorithm == "bdmcmc" ) && ( jump != 1 ) )
-		{
-			counter_all_g = 0
-			result = .C( "dgm_bdmcmc_mpl_binary_map_multi_update", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.double(alpha), as.integer(n), as.integer(p), 
-						all_graphs = as.integer(all_graphs), all_weights = as.double(all_weights), 
-						sample_graphs = as.character(sample_graphs), graph_weights = as.double(graph_weights), size_sample_g = as.integer(size_sample_g), counter_all_g = as.integer(counter_all_g),
-						as.integer(jump), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-      
-	}else{
-		
-		if( ( method == "ggm" ) && ( algorithm == "rjmcmc" ) )
-		{
-			result = .C( "ggm_rjmcmc_mpl_ma", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), as.double(S), as.integer(n), as.integer(p), 
-						 p_links = as.double(p_links), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-		
-		if( ( method == "ggm" ) && ( algorithm == "bdmcmc" ) && ( jump == 1 ) )
-		{
-			result = .C( "ggm_bdmcmc_mpl_ma", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), as.double(S), as.integer(n), as.integer(p), 
-						 p_links = as.double(p_links), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-		
-		if( ( method == "ggm" ) && ( algorithm == "bdmcmc" ) && ( jump != 1 ) )
-		{
-			result = .C( "ggm_bdmcmc_mpl_ma_multi_update", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), as.double(S), as.integer(n), as.integer(p), 
-						p_links = as.double(p_links), as.integer(jump), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}				
+    retained = iter - burnin
+    if (verbose) cat(iter, " MCMC sampling ... in progress: \n", sep = "")
+    if (movable == 0L)
+    {
+        # A prior that fixes every edge gives a point mass on the initial graph.
+        if (save)
+        {
+            output = list(sample_graphs = paste0(G[edges], collapse = ""),
+                           graph_weights = retained, all_graphs = rep.int(1, retained),
+                           all_weights = rep.int(1, retained))
+        } else {
+            p_links = matrix(0, p, p, dimnames = graph_dimnames)
+            p_links[edges] = G[edges]
+            output = list(p_links = p_links)
+        }
+        output$last_graph = matrix(as.integer(G), p, p, dimnames = graph_dimnames)
+        if (verbose) cat(" done")
+    } else {
+        args = list(as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior))
+        if (discrete)
+        {
+            args = c(args, list(as.integer(node_data), as.integer(freq_data), nrow(node_data)))
+            # The general discrete RJ sampler also implements the two-level Dirichlet score.
+            if (!binary || algorithm == "rjmcmc") args = c(args, list(max_range_nodes))
+            args = c(args, list(as.double(alpha)))
+        } else {
+            args = c(args, list(as.double(S)))
+        }
+        args = c(args, list(as.integer(n), as.integer(p)))
 
-		if( ( method == "dgm" ) && ( algorithm == "rjmcmc" ) )
-		{
-			result = .C( "dgm_rjmcmc_mpl_ma", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.integer(max_range_nodes), as.double(alpha), 
-						as.integer(n), as.integer(p), p_links = as.double(p_links), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
+        if (save)
+        {
+            string_g = strrep("0", sum(edges) + 1L)
+            if (verbose && p > 50L && iter > 20000L)
+            {
+                cat("  Estimated memory for saved graphs: ")
+                print(retained * utils::object.size(string_g), units = "auto")
+            }
+            args = c(args, list(all_graphs = integer(retained), all_weights = rep.int(1, retained),
+                                 sample_graphs = rep.int(string_g, retained), graph_weights = rep.int(1, retained),
+                                 size_sample_g = 0L))
+            if (multi) args = c(args, list(counter_all_g = 0L))
+        } else {
+            args = c(args, list(p_links = numeric(p * p)))
+        }
+        if (multi) args = c(args, list(as.integer(jump)))
 
-		if( ( method == "dgm" ) && ( algorithm == "bdmcmc" ) && ( jump == 1 ) )
-		{
-			result = .C( "dgm_bdmcmc_mpl_ma", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.integer(max_range_nodes), as.double(alpha), 
-						as.integer(n), as.integer(p), p_links = as.double(p_links), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-
-		if( ( method == "dgm-binary" ) && ( algorithm == "bdmcmc" ) && ( jump == 1 ) )
-		{
-			result = .C( "dgm_bdmcmc_mpl_binary_ma", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.double(alpha), 
-						as.integer(n), as.integer(p), p_links = as.double(p_links), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}
-
-		if( ( method == "dgm" ) && ( algorithm == "bdmcmc" ) && ( jump != 1 ) )
-		{
-			result = .C( "dgm_bdmcmc_mpl_ma_multi_update", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior), 
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.integer(max_range_nodes), as.double(alpha), as.integer(n), as.integer(p), 
-						p_links = as.double(p_links), as.integer(jump), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}				
-
-		if( ( method == "dgm-binary" ) && ( algorithm == "bdmcmc" ) && ( jump != 1 ) )
-		{
-			result = .C( "dgm_bdmcmc_mpl_binary_ma_multi_update", as.integer(iter), as.integer(burnin), G = as.integer(G), as.double(g_prior),  
-			            as.integer(data), as.integer(freq_data), as.integer(length_f_data), as.double(alpha), as.integer(n), as.integer(p), 
-						p_links = as.double(p_links), as.integer(jump), as.integer(trace_mcmc), PACKAGE = "BDgraph" )
-		}				
-	}
-	# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -|
-
-	if( algorithm != "hc" )
-	{
-		last_graph             = matrix( result $ G, p, p )
-		colnames( last_graph ) = colnames_data[1:p]
-   
-		if( save == TRUE )
-		{
-			size_sample_g = result $ size_sample_g
-			sample_graphs = result $ sample_graphs[ 1 : size_sample_g ]
-			graph_weights = result $ graph_weights[ 1 : size_sample_g ]
-			all_graphs    = result $ all_graphs + 1
-			all_weights   = result $ all_weights	
-			
-			if( ( algorithm != "rjmcmc" ) & ( jump != 1 ) )
-			{ 
-				all_weights = all_weights[ 1 : ( result $ counter_all_g ) ]
-				all_graphs  = all_graphs[  1 : ( result $ counter_all_g ) ] 
-			}
-
-			output = list( sample_graphs = sample_graphs, graph_weights = graph_weights, 
-						   all_graphs = all_graphs, all_weights = all_weights, last_graph = last_graph,
-                           data = data, method = method )
-		}else{
-			p_links = matrix( result $ p_links, p, p ) 
-			
-			if( algorithm == "rjmcmc" )	
-			    p_links = p_links / ( iter - burnin )
-			
-			p_links[ lower.tri( p_links ) ] = 0
-			colnames( p_links ) = colnames_data[1:p]
-			
-			output = list( p_links = p_links, last_graph = last_graph,
-                           data = data, method = method )
-		}
-	}else{
-		if( method == "dgm" )
-			selected_graph = hill_climb_mpl( data = data, freq_data = freq_data, n = n, max_range_nodes = max_range_nodes, alpha = alpha, operator = operator )
-
-		if( method == "dgm-binary" )
-			selected_graph = hill_climb_mpl_binary( data = data, freq_data = freq_data, n = n, alpha = alpha, operator = operator )			
-		
-		colnames( selected_graph ) = colnames_data[ 1:p ]
-		output = list( selected_graph = selected_graph,
-                       data = data, method = method )
-	}
-	# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -|
-	
-	class( output ) = "bdgraph"
-	return( output )   
+        suffix = if (binary && algorithm == "bdmcmc") "_binary" else ""
+        sampler = paste0(if (discrete) "dgm" else "ggm", "_", algorithm, "_mpl", suffix,
+                          if (save) "_map" else "_ma", if (multi) "_multi_update" else "")
+        args = c(args, list(trace_mcmc))
+        if (save && algorithm == "bdmcmc")
+        {
+            sampler = paste0(sampler, "_scaled")
+            args = c(args, list(log_weight_scale = 0, log_all_weights = numeric(retained)))
+        }
+        result = do.call(.C, c(list(sampler), args, list(PACKAGE = "BDgraph")))
+        last_graph = matrix(result$G, p, p, dimnames = graph_dimnames)
+        if (save)
+        {
+            graphs = seq_len(result$size_sample_g)
+            draws = seq_len(if (multi) result$counter_all_g else retained)
+            output = list(sample_graphs = result$sample_graphs[graphs],
+                           graph_weights = result$graph_weights[graphs],
+                           all_graphs = result$all_graphs[draws] + 1,
+                           all_weights = result$all_weights[draws])
+            if (!is.null(result$log_weight_scale) && result$log_weight_scale != 0)
+            {
+                output$log_weight_scale = result$log_weight_scale
+                output$log_all_weights = result$log_all_weights[draws]
+            }
+        } else {
+            p_links = matrix(result$p_links, p, p, dimnames = graph_dimnames)
+            if (algorithm == "rjmcmc") p_links = p_links / retained
+            p_links[lower.tri(p_links, diag = TRUE)] = 0
+            output = list(p_links = p_links)
+        }
+        output$last_graph = last_graph
+    }
+    output$data = data
+    output$method = method
+    structure(output, class = "bdgraph")
 }
-           
-## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

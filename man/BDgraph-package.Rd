@@ -54,7 +54,7 @@ Mohammadi, R. and Wit, E. C. (2019). \pkg{BDgraph}: An \code{R} Package for Baye
 
 \author{
     Reza Mohammadi [aut, cre] (<https://orcid.org/0000-0001-9538-0648>), \cr
-    Ernst Wit [aut] (<https://orcid.org/0000-0002-3671-9610>), \cr
+    Ernst Wit [ctb] (<https://orcid.org/0000-0002-3671-9610>), \cr
     Adrian Dobra [ctb] (<https://orcid.org/0000-0001-7793-2197>). \cr
 	Maintainer: Reza Mohammadi \email{a.mohammadi@uva.nl}
 }
@@ -72,7 +72,7 @@ Dobra, A. and Mohammadi, R. (2018). Loglinear Model Selection and Human Mobility
 
 Vogels, L., Mohammadi, R., Schoonhoven, M., and Birbil, S.I. (2024) Bayesian Structure Learning in Undirected Gaussian Graphical Models: Literature Review with Empirical Comparison, \emph{Journal of the American Statistical Association}, \doi{10.1080/01621459.2024.2395504}
 
-Mohammadi, R., Schoonhoven, M., Vogels, L., and Birbil, S.I. (2023) Scalable Bayesian Structure Learning for Gaussian Graphical Models Using Marginal Pseudo-likelihood, \emph{arXiv preprint}, \doi{10.48550/arXiv.2307.00127}
+Mohammadi, R., Schoonhoven, M., Vogels, L., and Birbil, S.I. (2025) Scalable Bayesian Structure Learning for Gaussian Graphical Models Using Marginal Pseudo-likelihood, \emph{Bayesian Analysis}, \doi{10.1214/25-BA1561}
 
 Vinciotti, V., Behrouzi, P., and Mohammadi, R. (2024) Bayesian Structural Learning with Parametric Marginals for Count Data: An Application to Microbiota Systems, \emph{Journal of Machine Learning Research}, \url{http://jmlr.org/papers/v25/23-0056.html}
 
@@ -122,7 +122,7 @@ conf.mat(actual = data.sim, pred = bdgraph.mpl.obj)
 conf.mat.plot(actual = data.sim, pred = bdgraph.mpl.obj)
 
 # To compare the results of both algorithms with true graph
-compare(list(bdgraph.obj, bdgraph.mpl.obj), data.sim, 
+compare(list(bdgraph.obj, bdgraph.mpl.obj), data.sim,
          main = c("Target", "BDgraph", "BDgraph_mpl"), vis = TRUE)
 }
 }

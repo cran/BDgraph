@@ -2,6 +2,12 @@
 
 ## **BDgraph** NEWS <a href='https://CRAN.R-project.org/package=BDgraph'><img src='man/figures/logo.png' align="right" height="170" /></a>
 
+### **BDgraph** Version 2.75
+
+* Student-t BDMCMC counts both edge flips and parameter refreshes in `iter` and `burnin` and defaults to `jump = 1`.
+* Student-t predictions use the degrees of freedom stored in the fit.
+* Discrete Weibull fits support fully fixed graph priors by sampling latent variables and precision matrices on the specified graph.
+
 ### **BDgraph** Version 2.73
 
 * Function `mse()` is added to the package.

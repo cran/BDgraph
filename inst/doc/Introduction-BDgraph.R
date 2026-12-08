@@ -51,17 +51,17 @@ library(BDgraph)
 set.seed(5)
 
 data.sim <- bdgraph.sim(n = 60, p = 8, graph = "scale-free", type = "Gaussian")
-round(head(data.sim $ data, 4), 2) 
+round(head(data.sim$data, 4), 2)
 
 ## ----eval = TRUE--------------------------------------------------------------
-sample.bdmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "bdmcmc", 
+sample.bdmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "bdmcmc",
                          iter = 5000, save = TRUE, verbose = FALSE)
 
 ## -----------------------------------------------------------------------------
 summary(sample.bdmcmc)
 
 ## -----------------------------------------------------------------------------
-sample.rjmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "rjmcmc", 
+sample.rjmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "rjmcmc",
                          iter = 5000, save = TRUE, verbose = FALSE)
 
 ## ----eval = FALSE-------------------------------------------------------------
@@ -69,7 +69,7 @@ sample.rjmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "rjmcmc",
 #          labels = c("BDMCMC", "RJMCMC"), color = c("blue", "red"))
 
 ## -----------------------------------------------------------------------------
-compare(list(sample.bdmcmc, sample.rjmcmc), data.sim, 
+compare(list(sample.bdmcmc, sample.rjmcmc), data.sim,
         main = c("True graph", "BDMCMC", "RJMCMC"), vis = TRUE)
 
 ## -----------------------------------------------------------------------------

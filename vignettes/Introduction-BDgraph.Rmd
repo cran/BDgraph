@@ -76,9 +76,9 @@ The **BDgraph** package provides a set of comprehensive tools related to Bayesia
 
 We design the function `bdgraph()`, as the main function of the package, to take samples from the posterior distributions based on both of our Bayesian frameworks (GGMs and GCGMs). By default, the `bdgraph()` function is based on underlying sampling algorithm defined in [Mohammadi et al. (2023)](https://doi.org/10.1080/01621459.2021.1996377). Moreover, as an alternative to those BDMCMC sampling algorithms, we implement RJMCMC sampling algorithms for both the Gaussian and non-Gaussian frameworks. By using the following function
 ```{r eval = FALSE}
-bdgraph(data, n = NULL, method = "ggm", algorithm = "bdmcmc", iter = 5000, 
-        burnin = iter / 2, not.cont = NULL, g.prior = 0.5, df.prior = 3, 
-        g.start = "empty", jump = NULL, save = FALSE, 
+bdgraph(data, n = NULL, method = "ggm", algorithm = "bdmcmc", iter = 5000,
+        burnin = iter / 2, not.cont = NULL, g.prior = 0.5, df.prior = 3,
+        g.start = "empty", jump = NULL, save = FALSE,
         cores = NULL, threshold = 1e-8, verbose = TRUE)
 ```
 
@@ -126,7 +126,7 @@ In general, convergence in MCMC approaches can be difficult to evaluate. From a 
 
 The `plotcoda()` and `traceplot()` are two visualization functions for the objects of class *bdgraph* that make it possible to check the convergence of the search algorithms in **BDgraph**. The function
 ```{r eval = FALSE}
-plotcoda(bdgraph.obj, thin = NULL, control = TRUE, main = NULL, 
+plotcoda(bdgraph.obj, thin = NULL, control = TRUE, main = NULL,
          verbose = TRUE, ...)
 ```
 provides the trace of estimated posterior probability of all possible links to check convergence of the search algorithms. Option \code{control} is designed for the case where if `control=TRUE` (as default) and the dimension ($p$) is greater than $15$, 
@@ -142,7 +142,7 @@ provides the trace of graph size to check convergence of the search algorithms. 
 
 The functions `compare()` and `plotroc()` are designed to evaluate and compare the performance of the selected graph. These functions are particularly useful for simulation studies. With the function 
 ```{r eval = FALSE}
-compare(pred, actual, main = NULL, vis = FALSE) 
+compare(pred, actual, main = NULL, vis = FALSE)
 ```
 we can evaluate the performance of the Bayesian methods available in our **BDgraph** package and compare them with alternative approaches. This function provides several measures such as the balanced $F$-score measure, which is defined as follows:
 \begin{eqnarray}
@@ -161,9 +161,9 @@ provides a ROC plot for visualization comparison based on the estimated posterio
 
 The function `bdgraph.sim()` is designed to simulate different types of datasets with various graph structures. The function
 ```{r eval = FALSE}
-bdgraph.sim(p = 10, graph = "random", n = 0, type = "Gaussian", prob = 0.2, 
+bdgraph.sim(p = 10, graph = "random", n = 0, type = "Gaussian", prob = 0.2,
             size = NULL, mean = 0, class = NULL, cut = 4, b = 3,
-            D = diag(p), K = NULL, sigma = NULL, 
+            D = diag(p), K = NULL, sigma = NULL,
             q = exp(-1), beta = 1, vis = FALSE, rewire = 0.05,
             range.mu = c(3, 5), range.dispersion = c(0.01, 0.1))
 ```
@@ -171,7 +171,7 @@ can simulate multivariate Gaussian, non-Gaussian, discrete, binary and mixed dat
 
 There is another function in the  **BDgraph** package with the name `graph.sim()` which is designed to simulate different types of graph structures. The function
 ```{r eval = FALSE}
-graph.sim(p = 10, graph = "random", prob = 0.2, size = NULL, class = NULL, 
+graph.sim(p = 10, graph = "random", prob = 0.2, size = NULL, class = NULL,
           vis = FALSE, rewire = 0.05)
 ```
 can simulate different undirected graph structures, including  *"random"*, *"cluster"*, *"scale-free"*, *"lattice"*, *"hub"*, *"star"*, and *"circle"* graphs. Users can specify the type of graph structure by option `graph`. They can determine the sparsity level of the obtained graph by using option `prob`. `bdgraph.sim()` returns an object of the `S3` class type "graph". Functions `plot()` and `print()` work with this object type.
@@ -185,12 +185,12 @@ library(BDgraph)
 set.seed(5)
 
 data.sim <- bdgraph.sim(n = 60, p = 8, graph = "scale-free", type = "Gaussian")
-round(head(data.sim $ data, 4), 2) 
+round(head(data.sim$data, 4), 2)
 ```
 
 Since the generated data are Gaussian, we run the BDMCMC algorithm which is based on Gaussian graphical models. For this we choose `method = "ggm"`, as follows:
 ```{r eval = TRUE}
-sample.bdmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "bdmcmc", 
+sample.bdmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "bdmcmc",
                          iter = 5000, save = TRUE, verbose = FALSE)
 ```
 We choose option `save = TRUE` to save the samples in order to check convergence of the algorithm. Running this function takes less than one second, as the computational intensive tasks are performed in `C++` and interfaced with `R`.
@@ -205,7 +205,7 @@ In addition, the function `summary()` reports a visualization summary of the res
 
 The function `compare()` provides several measures to evaluate the performance of our algorithms and compare them with alternative approaches with respect to the true graph structure. To evaluate the performance of the BDMCMC algorithm and compare it with that of an alternative algorithm, we also run the RJMCMC algorithm under the same conditions as below. 
 ```{r}
-sample.rjmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "rjmcmc", 
+sample.rjmcmc <- bdgraph(data = data.sim, method = "ggm", algorithm = "rjmcmc",
                          iter = 5000, save = TRUE, verbose = FALSE)
 ```
 where the sampling algorithm from the joint posterior distribution is based on the RJMCMC algorithm. 
@@ -213,14 +213,14 @@ where the sampling algorithm from the joint posterior distribution is based on t
 Users can compare the performance of these two algorithms by using the code
 ```{r eval = FALSE}
 plotroc(list(sample.bdmcmc, sample.rjmcmc), data.sim, smooth = TRUE,
-         labels = c("BDMCMC", "RJMCMC"), color = c("blue", "red")) 
+         labels = c("BDMCMC", "RJMCMC"), color = c("blue", "red"))
 ```
 which visualizes an ROC plot for both algorithms, BDMCMC and RJMCMC.
 
 We can also compare the performance of those algorithms by using the `compare()` function as follows:
 
 ```{r}
-compare(list(sample.bdmcmc, sample.rjmcmc), data.sim, 
+compare(list(sample.bdmcmc, sample.rjmcmc), data.sim,
         main = c("True graph", "BDMCMC", "RJMCMC"), vis = TRUE)
 ```
 The results show that for this specific simulated example both algorithms have more or less the same performance; See [Mohammadi et al. (2023)](https://doi.org/10.1080/01621459.2021.1996377) for a comprehensive simulation study.

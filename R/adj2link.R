@@ -12,18 +12,18 @@
 #     Extract links from an adjacency matrix                                   |
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-adj2link = function( adj )
+adj2link = function(adj)
 {
-    G = BDgraph::get_graph( adj )
-    if( sum( G ) == 0 ) print( " 'adj' has no link. " )
-    p = ncol( G )
+    G = BDgraph::get_graph(adj)
+    if (sum(G) == 0) print(" 'adj' has no link. ")
+    p = ncol(G)
     
     links = vector()
-    for( i in 1:p )
-        for( j in 1:p )
-            if( G[ i, j ] == 1 ) links = rbind( links, c( i, j ) )
+    for (i in 1:p)
+        for (j in 1:p)
+            if (G[i, j] == 1) links = rbind(links, c(i, j))
     
-    return( links ) 
+    return(links)
 }
    
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

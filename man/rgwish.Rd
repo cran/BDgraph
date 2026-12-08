@@ -22,7 +22,9 @@ Note this fuction works for both non-decomposable and decomposable graphs.
   \item{b}{degree of freedom for G-Wishart distribution, \eqn{W_G(b, D)}. }
   \item{D}{positive definite \eqn{(p \times p)} "scale" matrix for G-Wishart distribution, \eqn{W_G(b, D)}. 
            The default is an identity matrix.}
-  \item{threshold}{ threshold value for the convergence of sampling algorithm from G-Wishart.}
+  \item{threshold}{Positive tolerance for convergence of the covariance projection,
+    measured after standardizing the covariance by its diagonal. The sampler also
+    checks that the precision entries for missing edges are within numerical tolerance.}
 }
 
 \details{
@@ -54,13 +56,13 @@ Mohammadi, A. and Wit, E. C. (2015). Bayesian Structure Learning in Sparse Gauss
 \examples{
 # Generating a 'circle' graph as a non-decomposable graph
 adj <- graph.sim(p = 5, graph = "circle")
-adj    # adjacency of graph with 5 nodes
+adj # adjacency of graph with 5 nodes
   
 sample <- rgwish(n = 1, adj = adj, b = 3, D = diag(5))
-round(sample, 2) 
+round(sample, 2)
 
 sample <- rgwish(n = 5, adj = adj)
-round(sample, 2)  
+round(sample, 2)
 }
 
 \keyword{Wishart}

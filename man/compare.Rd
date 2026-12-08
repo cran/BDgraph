@@ -60,7 +60,7 @@ compare(sample.ggm, data.sim, main = c("True", "GGM"), vis = TRUE)
 sample.gcgm <- bdgraph(data = data.sim, method = "gcgm", iter = 10000)
 
 # Comparing GGM and GCGM methods
-compare(list(sample.ggm, sample.gcgm), data.sim, 
+compare(list(sample.ggm, sample.gcgm), data.sim,
          main = c("True", "GGM", "GCGM"), vis = TRUE)
 }
 }

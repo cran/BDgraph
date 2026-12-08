@@ -11,19 +11,19 @@
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 #     Computing estimated precision matrix                                     |
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-precision = function( bdgraph.obj, round = 2 )
+precision = function(bdgraph.obj, round = 2)
 {
-    if( ( !inherits( bdgraph.obj, "bdgraph" ) ) && ( !inherits( bdgraph.obj, "ssgraph" ) ) )
-        stop( "'bdgraph.obj' must be an object from functions 'bdgraph()', 'bdgraph.mpl()', or 'ssgraph()'" )
+    if ((!inherits(bdgraph.obj, "bdgraph")) && (!inherits(bdgraph.obj, "ssgraph")))
+        stop("'bdgraph.obj' must be an object from functions 'bdgraph()', 'bdgraph.mpl()', or 'ssgraph()'")
     
-    K_hat = bdgraph.obj $ K_hat
+    K_hat = bdgraph.obj$K_hat
     
-    if( is.null( K_hat ) )			  
-        stop( "Input 'object' must be from functions 'bdgraph()' or 'ssgraph()'" )
+    if (is.null(K_hat))
+        stop("Input 'object' must be from functions 'bdgraph()' or 'ssgraph()'")
 
-    return( round( K_hat, round ) )
+    return(round(K_hat, round))
 
-}  
+}
    
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 

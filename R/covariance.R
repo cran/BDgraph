@@ -11,21 +11,21 @@
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 #     Computing estimated covariance matrix                                    |
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-covariance = function( bdgraph.obj, round = 2 )
+covariance = function(bdgraph.obj, round = 2)
 {
-    if( ( !inherits( bdgraph.obj, "bdgraph" ) ) && ( !inherits( bdgraph.obj, "ssgraph" ) ) )
-        stop( "Input 'bdgraph.obj' must be an object from functions 'bdgraph()', 'bdgraph.mpl()', or 'ssgraph()'" )
+    if ((!inherits(bdgraph.obj, "bdgraph")) && (!inherits(bdgraph.obj, "ssgraph")))
+        stop("Input 'bdgraph.obj' must be an object from functions 'bdgraph()', 'bdgraph.mpl()', or 'ssgraph()'")
     
-    K_hat = bdgraph.obj $ K_hat
+    K_hat = bdgraph.obj$K_hat
     
-    if( is.null( K_hat ) )			  
-        stop( "Input 'bdgraph.obj' must be an object from functions 'bdgraph()' or 'ssgraph()'" )
+    if (is.null(K_hat))
+        stop("Input 'bdgraph.obj' must be an object from functions 'bdgraph()' or 'ssgraph()'")
     
-    cov = solve( K_hat )
+    cov = solve(K_hat)
     
-    return( round( cov, round ) )
+    return(round(cov, round))
     
-}  
+}
 
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 

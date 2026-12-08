@@ -8,11 +8,11 @@ Draws the receiver operating characteristic (ROC) curve according to the true gr
 }
 
 \usage{ 
-plotroc(pred, actual, cut = 200, smooth = FALSE, calibrate = TRUE, 
-         linetype = NULL, color = NULL, size = 1, main = "ROC Curve", 
+plotroc(pred, actual, cut = 200, smooth = FALSE, calibrate = TRUE,
+         linetype = NULL, color = NULL, size = 1, main = "ROC Curve",
          xlab = "False Postive Rate", ylab = "True Postive Rate",
          legend = TRUE, legend.size = 17, legend.position = c(0.7, 0.3),
-         labels = NULL, auc = TRUE, theme = ggplot2::theme_minimal()) 
+         labels = NULL, auc = TRUE, theme = ggplot2::theme_minimal())
 }
 
 \arguments{

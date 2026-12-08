@@ -51,7 +51,7 @@ Uhler, C., et al (2018) Exact formulas for the normalizing constants of Wishart 
 # adj: adjacency matrix of graph with 3 nodes and 2 links
 adj <- matrix(c(0, 0, 1,
                 0, 0, 1,
-                0, 0, 0), 3, 3, byrow = TRUE)		                
+                0, 0, 0), 3, 3, byrow = TRUE)
    
 gnorm(adj, b = 3, D = diag(3))
 }

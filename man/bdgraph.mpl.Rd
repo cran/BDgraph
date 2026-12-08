@@ -1,16 +1,16 @@
 \name{bdgraph.mpl}
 \alias{bdgraph.mpl}
         
-\title{	Search algorithm in graphical models using marginal pseudo-likehlihood }
+\title{	Search algorithms in graphical models using marginal pseudo-likelihood }
 \description{
-	This function consists of several sampling algorithms for Bayesian model determination in undirected graphical models based on mariginal pseudo-likelihood. % based on birth-death MCMC method. 
+	This function provides algorithms for Bayesian model determination in undirected graphical models based on marginal pseudo-likelihood.
 	To speed up the computations, the birth-death MCMC sampling algorithms are implemented in parallel using \pkg{OpenMP} in \code{C++}.
 }
 \usage{
-bdgraph.mpl(data, n = NULL, method = "ggm", transfer = TRUE, 
-            algorithm = "bdmcmc", iter = 5000, burnin = iter / 2, 
-            g.prior = 0.2, g.start = "empty", 
-            jump = NULL, alpha = 0.5, save = FALSE, 
+bdgraph.mpl(data, n = NULL, method = "ggm", transfer = TRUE,
+            algorithm = "bdmcmc", iter = 5000, burnin = iter / 2,
+            g.prior = 0.2, g.start = "empty",
+            jump = NULL, alpha = 0.5, save = FALSE,
             cores = NULL, operator = "or", verbose = TRUE)
 }
 
@@ -23,26 +23,26 @@ bdgraph.mpl(data, n = NULL, method = "ggm", transfer = TRUE,
 	The input matrix is automatically identified by checking the symmetry.
 	}
 
-	\item{n}{number of observations. It is needed if the "\code{data}" is a covariance matrix.}
+	\item{n}{Positive whole number of observations. Required for a Gaussian cross-product matrix. With raw Gaussian data, the default is the number of rows. For discrete data, the sample size is computed from the frequencies.}
 	  
 	\item{method}{
-		character with two options "\code{ggm}" (default), "\code{dgm}" and "\code{dgm-binary}". 
+		One of "\code{ggm}" (default), "\code{dgm}", or "\code{dgm-binary}".
 		Option "\code{ggm}" is for Gaussian graphical models based on Gaussianity assumption.
-		Option "\code{dgm}" is for discrete graphical models for the count data.
-		Option "\code{dgm-binary}" is for discrete graphical models for the data that are binary.
+		Option "\code{dgm}" is for discrete graphical models with nonnegative whole-number codes. Numeric codes from zero through the maximum in each column define its levels. Factor and character columns in a data frame are encoded starting at zero.
+		Option "\code{dgm-binary}" is for discrete graphical models with levels zero and one, including when only one level is observed.
 	}
 
-	\item{transfer}{ for only \code{'count'} data which \code{method} = "\code{dgm}" or \code{method} = "\code{dgm-binary}". }
+	\item{transfer}{For discrete methods, \code{TRUE} groups identical observations and counts their frequencies. With \code{FALSE}, supply a final column of nonnegative whole-number frequencies with a positive total.}
 
 	\item{algorithm}{
-		character with two options "\code{bdmcmc}" (default) and "\code{rjmcmc}". 
+		One of "\code{bdmcmc}" (default), "\code{rjmcmc}", or "\code{hc}".
 		Option "\code{bdmcmc}" is based on birth-death MCMC algorithm.
-		Option "\code{rjmcmc}" is based on reverible jump MCMC algorithm.
-		Option \code{"hc"}     is based on hill-climbing algorithm; this algorithm is only for count data which \code{method} = "\code{dgm}" or \code{method} = "\code{dgm-binary}".
+		Option "\code{rjmcmc}" uses reversible-jump MCMC.
+		Option \code{"hc"} uses hill climbing for \code{method = "dgm"} or \code{method = "dgm-binary"}.
 	}
 	
 	\item{iter}{   number of iteration for the sampling algorithm. }
-	\item{burnin}{ number of burn-in iteration for the sampling algorithm. }
+	\item{burnin}{Number of burn-in iterations. Both \code{iter} and \code{burnin} are rounded down, and must satisfy \code{0 <= burnin < iter}.}
 
 	\item{g.prior}{
 		for determining the prior distribution of each edge in the graph. 
@@ -59,7 +59,7 @@ bdgraph.mpl(data, n = NULL, method = "ggm", transfer = TRUE,
 
 	\item{jump}{
 		it is only for the BDMCMC algorithm (\code{algorithm} = "\code{bdmcmc}").
-		It is for simultaneously updating multiple links at the same time to update graph in the BDMCMC algorithm.
+		Positive whole number giving the maximum number of links to update in a batch.
 	}	
 	\item{alpha}{ value of the hyper parameter of Dirichlet, which is a prior distribution. }
 	
@@ -72,11 +72,13 @@ bdgraph.mpl(data, n = NULL, method = "ggm", transfer = TRUE,
 	   %The default is to use "all" CPU cores of the computer.
 	   }	
 	\item{operator}{ character with two options "\code{or}" (default) and  "\code{and}". It is for hill-climbing algorithm. }	   	
-	\item{verbose}{ logical: if TRUE (default), report/print the MCMC running time. }	
+	\item{verbose}{Use \code{TRUE} (default) to report progress or \code{FALSE} for a quiet run. A number from 1 to 100 specifies the approximate interval in percent for MCMC progress updates.}
 }
 
 \value{
 	An object with \code{S3} class "\code{bdgraph}" is returned:
+	
+	\item{selected_graph}{Adjacency matrix returned by hill climbing.}
 	
 	\item{p_links}{ upper triangular matrix which corresponds the estimated posterior probabilities of all possible links. }
 	
@@ -92,7 +94,7 @@ bdgraph.mpl(data, n = NULL, method = "ggm", transfer = TRUE,
 }
 
 \references{
-Mohammadi, R., Schoonhoven, M., Vogels, L., and Birbil, S.I. (2023) Scalable Bayesian Structure Learning for Gaussian Graphical Models Using Marginal Pseudo-likelihood, \emph{arXiv preprint}, \doi{10.48550/arXiv.2307.00127}
+Mohammadi, R., Schoonhoven, M., Vogels, L., and Birbil, S.I. (2025) Scalable Bayesian Structure Learning for Gaussian Graphical Models Using Marginal Pseudo-likelihood, \emph{Bayesian Analysis}, \doi{10.1214/25-BA1561}
 
 Dobra, A. and Mohammadi, R. (2018). Loglinear Model Selection and Human Mobility, \emph{Annals of Applied Statistics}, 12(2):815-845, \doi{10.1214/18-AOAS1164}
 

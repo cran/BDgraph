@@ -5,7 +5,7 @@
 \description{ Create a Confusion Matrix. }
 
 \usage{ 
-conf.mat(pred, actual, cutoff = 0.5, proportion = FALSE, 
+conf.mat(pred, actual, cutoff = 0.5, proportion = FALSE,
                      dnn = c("Prediction", "Actual"), ...)
 }
 

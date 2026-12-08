@@ -12,6 +12,58 @@
 
 #include "copula.h"
 
+#include <cmath>
+
+static double draw_ordinal_latent(double lower, double upper, double mean, double sd)
+{
+    if (lower < upper && std::isfinite(mean) && sd > 0.0 && std::isfinite(sd))
+    {
+        const double p_lower = Rf_pnorm5(lower, mean, sd, TRUE, FALSE);
+        const double p_upper = Rf_pnorm5(upper, mean, sd, TRUE, FALSE);
+        const double u = unif_rand();
+        const double mass = p_upper - p_lower;
+        const double p = p_lower + u * mass;
+        if (mass > std::sqrt(std::numeric_limits<double>::epsilon()) &&
+            p_lower < p && p < p_upper)
+        {
+            const double draw = Rf_qnorm5(p, mean, sd, TRUE, FALSE);
+            if (std::isfinite(draw) && lower < draw && draw < upper)
+                return draw;
+        }
+
+        // Blend the endpoint probabilities in the tail away from one.
+        const int lower_tail = p <= 0.5;
+        const double log_lower = Rf_pnorm5(lower, mean, sd, lower_tail, TRUE);
+        const double log_upper = Rf_pnorm5(upper, mean, sd, lower_tail, TRUE);
+        const double log_p = logspace_add(std::log1p(-u) + log_lower, std::log(u) + log_upper);
+        const double draw = Rf_qnorm5(log_p, mean, sd, lower_tail, TRUE);
+        if (std::isfinite(draw) && lower < draw && draw < upper)
+            return draw;
+    }
+
+    PutRNGstate();
+    Rf_error("Could not draw a finite ordinal latent value within its rank bounds");
+}
+
+void sample_tgm_scales(const double data[], const double K[], double tu[], const double mu[],
+                       double nu, int n, int p)
+{
+    const double shape = (nu + p) / 2.0;
+    vector<double> centered(p);
+    for (int i = 0; i < n; ++i)
+    {
+        for (int j = 0; j < p; ++j)
+            centered[j] = data[j * n + i] - mu[j];
+
+        double distance = 0.0;
+        for (int k = 0; k < p; ++k)
+            for (int l = 0; l < p; ++l)
+                distance += centered[l] * K[k * p + l] * centered[k];
+
+        tu[i] = Rf_rgamma(shape, 2.0 / (nu + distance));
+    }
+}
+
 extern "C"
 {
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
@@ -59,33 +111,20 @@ extern "C"
     {
         int number = *n, dim = *p, nxp = number * dim, dimp1 = dim + 1;
 
-#pragma omp parallel
+        // Each update reads the current latent values and uses R's shared RNG.
+        for (int counter = 0; counter < nxp; counter++)
         {
-            double sigma, sd_j, mu_ij, lb, ub, runif_value, pnorm_lb, pnorm_ub;
-            int i, j;
+            int j = counter / number;
+            if (!not_continuous[j])
+                continue;
 
-#pragma omp for
-            for (int counter = 0; counter < nxp; counter++)
-            {
-                j = counter / number;
-                i = counter % number;
+            int i = counter % number;
+            double sigma = 1.0 / K[j * dimp1], sd_j = sqrt(sigma);
+            double mu_ij, lb, ub;
+            get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
+            get_bounds(Z, R, &lb, &ub, &i, &j, &number);
 
-                if (not_continuous[j])
-                {
-                    sigma = 1.0 / K[j * dimp1]; // 1.0 / K[ j * dim + j ];
-                    sd_j = sqrt(sigma);
-
-                    get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
-
-                    get_bounds(Z, R, &lb, &ub, &i, &j, &number);
-
-                    pnorm_lb = Rf_pnorm5(lb, mu_ij, sd_j, TRUE, FALSE);
-                    pnorm_ub = Rf_pnorm5(ub, mu_ij, sd_j, TRUE, FALSE);
-                    // runif_value = runif( pnorm_lb, pnorm_ub );
-                    runif_value = pnorm_lb + unif_rand() * (pnorm_ub - pnorm_lb);
-                    Z[counter] = Rf_qnorm5(runif_value, mu_ij, sd_j, TRUE, FALSE);
-                }
-            }
+            Z[counter] = draw_ordinal_latent(lb, ub, mu_ij, sd_j);
         }
     }
 
@@ -97,28 +136,19 @@ extern "C"
     {
         int number = *n, dim = *p, nxp = number * dim, dimp1 = dim + 1;
 
-#pragma omp parallel
+        // Each update reads the current latent values and uses R's shared RNG.
+        for (int counter = 0; counter < nxp; counter++)
         {
-            double sigma, sd_j, mu_ij, runif_value, pnorm_lb, pnorm_ub;
-            int i, j;
+            int j = counter / number;
+            int i = counter % number;
+            double sigma = 1.0 / K[j * dimp1], sd_j = sqrt(sigma);
+            double mu_ij;
+            get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
 
-#pragma omp for
-            for (int counter = 0; counter < nxp; counter++)
-            {
-                j = counter / number;
-                i = counter % number;
-
-                sigma = 1.0 / K[j * dimp1]; // 1.0 / K[ j * dim + j ];
-                sd_j = sqrt(sigma);
-
-                get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
-
-                pnorm_lb = Rf_pnorm5(lower_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
-                pnorm_ub = Rf_pnorm5(upper_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
-                // runif_value = runif( pnorm_lb, pnorm_ub );
-                runif_value = pnorm_lb + unif_rand() * (pnorm_ub - pnorm_lb);
-                Z[counter] = Rf_qnorm5(runif_value, mu_ij, sd_j, TRUE, FALSE);
-            }
+            const double pnorm_lb = Rf_pnorm5(lower_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
+            const double pnorm_ub = Rf_pnorm5(upper_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
+            const double runif_value = pnorm_lb + unif_rand() * (pnorm_ub - pnorm_lb);
+            Z[counter] = Rf_qnorm5(runif_value, mu_ij, sd_j, TRUE, FALSE);
         }
     }
 
@@ -130,33 +160,23 @@ extern "C"
     {
         int number = *n, dim = *p, nxp = number * dim, dimp1 = dim + 1;
 
-#pragma omp parallel
+        for (int counter = 0; counter < nxp; counter++)
         {
-            double sigma, sd_j, mu_ij, runif_value, pnorm_lb, pnorm_ub;
-            int i, j;
+            int j = counter / number;
+            int i = counter % number;
+            double sigma = 1.0 / K[j * dimp1], sd_j = sqrt(sigma);
+            double mu_ij;
+            get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
 
-#pragma omp for
-            for (int counter = 0; counter < nxp; counter++)
+            if (Y[counter] != -1000) // Missing counts are marked with -1000.
             {
-                j = counter / number;
-                i = counter % number;
-
-                sigma = 1.0 / K[j * dimp1]; // 1.0 / K[ j * dim + j ];
-                sd_j = sqrt(sigma);
-
-                get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
-
-                if (Y[counter] != -1000) // here NA values have been replaced by -1000
-                {
-                    pnorm_lb = Rf_pnorm5(lower_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
-                    pnorm_ub = Rf_pnorm5(upper_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
-                    // runif_value = runif( pnorm_lb, pnorm_ub );
-                    runif_value = pnorm_lb + unif_rand() * (pnorm_ub - pnorm_lb);
-                    Z[counter] = Rf_qnorm5(runif_value, mu_ij, sd_j, TRUE, FALSE);
-                }
-                else
-                    Z[counter] = mu_ij + norm_rand() * sd_j; // rnorm( mu_ij, sd_j );
+                const double pnorm_lb = Rf_pnorm5(lower_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
+                const double pnorm_ub = Rf_pnorm5(upper_bounds[counter], mu_ij, sd_j, TRUE, FALSE);
+                const double runif_value = pnorm_lb + unif_rand() * (pnorm_ub - pnorm_lb);
+                Z[counter] = Rf_qnorm5(runif_value, mu_ij, sd_j, TRUE, FALSE);
             }
+            else
+                Z[counter] = mu_ij + norm_rand() * sd_j;
         }
     }
 
@@ -214,38 +234,28 @@ extern "C"
     {
         int number = *n, dim = *p, nxp = number * dim, dimp1 = dim + 1;
 
-#pragma omp parallel
+        // As in copula(), keep the updates and random draws in scan order.
+        for (int counter = 0; counter < nxp; counter++)
         {
-            double sigma, sd_j, mu_ij, lb, ub, runif_value, pnorm_lb, pnorm_ub;
-            int i, j;
+            int j = counter / number;
+            const bool missing = R[counter] == -1000;
+            if (!missing && !not_continuous[j])
+                continue;
 
-#pragma omp for
-            for (int counter = 0; counter < nxp; counter++)
+            int i = counter % number;
+            double sigma = 1.0 / K[j * dimp1], sd_j = sqrt(sigma);
+            double mu_ij;
+            get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
+
+            if (missing)
             {
-                j = counter / number;
-                i = counter % number;
-
-                if (not_continuous[j])
-                {
-                    sigma = 1.0 / K[j * dimp1]; // 1.0 / K[ j * dim + j ];
-                    sd_j = sqrt(sigma);
-
-                    get_mean(Z, K, &mu_ij, &sigma, &i, &j, &number, &dim);
-
-                    if (R[counter] != -1000) // here NA values have been replaced by -1000
-                    {
-                        get_bounds_NA(Z, R, &lb, &ub, &i, &j, &number);
-
-                        pnorm_lb = Rf_pnorm5(lb, mu_ij, sd_j, TRUE, FALSE);
-                        pnorm_ub = Rf_pnorm5(ub, mu_ij, sd_j, TRUE, FALSE);
-                        // runif_value = runif( pnorm_lb, pnorm_ub );
-                        runif_value = pnorm_lb + unif_rand() * (pnorm_ub - pnorm_lb);
-                        Z[counter] = Rf_qnorm5(runif_value, mu_ij, sd_j, TRUE, FALSE);
-                    }
-                    else
-                        Z[counter] = mu_ij + norm_rand() * sd_j; // rnorm( mu_ij, sd_j );
-                }
+                Z[counter] = mu_ij + norm_rand() * sd_j;
+                continue;
             }
+
+            double lb, ub;
+            get_bounds_NA(Z, R, &lb, &ub, &i, &j, &number);
+            Z[counter] = draw_ordinal_latent(lb, ub, mu_ij, sd_j);
         }
     }
 
@@ -285,71 +295,35 @@ extern "C"
     }
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-    // To update tu for the tgm models
-    //	d_mu_i    = data[ i, , drop = FALSE ] - mu       # 1 x p
-    //	delta_y_i = c( d_mu_i %*% K %*% t( d_mu_i ) )    # 1 x 1
-
-    //	shape_tu_i = ( nu + p ) / 2
-    //	rate_tu_i  = ( nu + delta_y_i ) / 2
-
-    //	tu[ i ] = rgamma( 1, shape = shape_tu_i, rate = rate_tu_i )
+    // Standalone entry point used by update_tu_R().
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
     void update_tu(double data[], double K[], double tu[], double mu[], double *nu, int *n, int *p)
     {
-        int i, j, k, l, dim = *p, size_data = *n; //, one = 1;
-        double nu_c = *nu, delta_y_i, shape_tu_i, rate_tu_i;
-
-        vector<double> d_mu_i(dim);
-        // vector<double> d_mu_i_x_K( dim );
-
-        // GetRNGstate();
-        for (i = 0; i < size_data; i++)
-        {
-            // for( j in 1:p ) d_mu_i[ j ] = data[ i, j ] - mu[ j ];
-            for (j = 0; j < dim; j++)
-                d_mu_i[j] = data[j * size_data + i] - mu[j];
-
-            // delta_y_i = 0.0;
-            // for( k in 1:p )
-            //    for( l in 1:p )
-            //        delta_y_i = delta_y_i + d_mu_i[ l ] * K[ l, k ] * d_mu_i[ k ];
-
-            delta_y_i = 0.0;
-            for (k = 0; k < dim; k++)
-                for (l = 0; l < dim; l++)
-                    delta_y_i += d_mu_i[l] * K[k * dim + l] * d_mu_i[k];
-
-            shape_tu_i = (nu_c + static_cast<double>(dim)) / 2.0;
-            rate_tu_i = (nu_c + delta_y_i) / 2.0;
-
-            // tu[ i ]   = rgamma( 1, shape = shape_tu_i, scale = 1.0 / rate_tu_i )
-            tu[i] = Rf_rgamma(shape_tu_i, 1.0 / rate_tu_i);
-        }
-        // PutRNGstate();
+        GetRNGstate();
+        sample_tgm_scales(data, K, tu, mu, *nu, *n, *p);
+        PutRNGstate();
     }
 
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-    // To update Ds for the tgm models
+    // S = crossprod(X), where X[k, i] = sqrt(tu[k]) * (data[k, i] - mu[i])
     // Ds = D + S for the BDMCMC sampling algorithm
-    //	for( i in 1:p )
-    //    for( j in 1:p )
-    //        for( k in 1:n )
-    //            S[ i, j ] = S[ i, j ] + tu[ k ] * ( data[ k, i ] - mu[ i ] ) * ( data[ k, j ] - mu[ j ] )
-    //    	Ds = D + S
     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
     void get_Ds_tgm(double data[], double D[], double mu[], double tu[], double Ds[], double S[], int *n, int *p)
     {
         int i, j, k, ij, dim = *p, size_data = *n;
+        double scatter;
 
         for (i = 0; i < dim; i++)
             for (j = 0; j < dim; j++)
             {
                 ij = j * dim + i;
+                scatter = 0.0;
                 for (k = 0; k < size_data; k++)
-                    S[ij] += tu[k] * (data[i * size_data + k] - mu[i]) * (data[j * size_data + k] - mu[j]);
+                    scatter += tu[k] * (data[i * size_data + k] - mu[i]) * (data[j * size_data + k] - mu[j]);
+                S[ij] = scatter;
             }
 
-#pragma omp parallel for
+        #pragma omp parallel for
         for (int i = 0; i < dim * dim; i++)
             Ds[i] = D[i] + S[i];
     }

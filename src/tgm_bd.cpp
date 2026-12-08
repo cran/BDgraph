@@ -14,370 +14,222 @@
 #include "rgwish.h"
 #include "copula.h"
 
-extern "C" {
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-// birth-death MCMC for Gaussian Graphical models  
-// for case D = I_p 
-// it is for Bayesian model averaging (MA)
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-void tgm_bdmcmc_ma( int *iter, int *burnin, int G[], double g_prior[], double K[], 
-                    int *p, double *threshold, double K_hat[], double p_links[],
-			        int *b, int *b_star, int *print,
-			        double D[], double data[], int *n, double *nu, double mu[], double tu[] )
+#include <Rinternals.h>
+
+static constexpr double tgm_refresh_rate = 1.0;
+
+struct TgmInterrupt {};
+
+static void check_tgm_interrupt(SEXP continuation)
 {
-	//omp_set_num_threads( 2 );
-	int print_c = *print, iteration = *iter, burn_in = *burnin;
-	int index_selected_edge, selected_edge_i, selected_edge_j, selected_edge_ij;
-	int counter = 0, ip, i, j, ij, one = 1, dim = *p, pxp = dim * dim;
-	int qp = dim * ( dim - 1 ) / 2;
-	double Dsij, sum_weights = 0.0, weight_C, sum_rates;
-	
-	vector<double> p_links_Cpp( pxp, 0.0 ); 
-	vector<double> K_hat_Cpp( pxp, 0.0 ); 
-
-	// - - allocation for rgwish_sigma 
-	vector<double> sigma_start( pxp ); 
-	vector<double> inv_C( pxp ); 
-	vector<double> beta_star( dim ); 
-	vector<double> sigma_i( dim ); 
-	vector<double> sigma_start_N_i( dim );   // For dynamic memory used
-	vector<double> sigma_N_i( pxp );         // For dynamic memory used
-	vector<int> N_i( dim );                  // For dynamic memory used
-	// - - - - - - - - - - - - - - - - - - - - 
-	
-	// - - for copula  - - - - - - - - - - - - 
-	vector<double> S( pxp ); 
-	vector<double> Ds( pxp ); 
-	vector<double> Ts( pxp ); 
-	vector<double> inv_Ds( pxp ); 
-	vector<double> copy_Ds( pxp ); 
-	// - - - - - - - - - - - - - - - - - - - - 
-
-	vector<double> sigma( pxp ); 
-	vector<double> copyK( pxp ); 
-	memcpy( &copyK[0], K, sizeof( double ) * pxp );
-	inverse( &copyK[0], &sigma[0], &dim );			
-
-	// Counting size of notes
-	vector<int> size_node( dim, 0 );
-	for( i = 0; i < dim; i++ )
-	{
-		ip = i * dim;
-		for( j = 0; j < dim; j++ ) 
-		    size_node[ i ] += G[ ip + j ];
-	}
-	
-	// For finding the index of rates 
-	vector<int> index_row( qp );
-	vector<int> index_col( qp );
-	vector<double> Dsijj( pxp ); 
-	
-	for( j = 1; j < dim; j++ )
-		for( i = 0; i < j; i++ )
-		{
-		    ij = j * dim + i;
-  			if(g_prior[ij] != 0.0 && g_prior[ij] != 1.0)
-  			{
-      			index_row[ counter ] = i;
-      			index_col[ counter ] = j;
-      			counter++;
-  			}
-		}
-		
-	int sub_qp = counter;
-	vector<double> rates( sub_qp );	
-
-	vector<double> log_ratio_g_prior( pxp );	
-	for( j = 1; j < dim; j++ )
-		for( i = 0; i < j; i++ )
-		{
-			ij = j * dim + i;
-			log_ratio_g_prior[ ij ] = log( static_cast<double>( g_prior[ ij ] / ( 1 - g_prior[ ij ] ) ) );
-		}
-   
-// - - Main loop for birth-death MCMC - - - - - - - - - - - - - - - - - - - - -| 
-	GetRNGstate();
-	int print_conter = 0;
-	for( int i_mcmc = 0; i_mcmc < iteration; i_mcmc++ )
-	{
-		if( ( i_mcmc + 1 ) % ( ( print_c * iteration ) / 100 ) == 0 ){
-		    ++print_conter;
-		    ( ( i_mcmc + 1 ) != iteration ) ? Rprintf( "%i%%->", print_c * print_conter ) : Rprintf( " done" );
-		}
-
-// - - - STEP 0: Calculate S, Ds, Ts from data - - - - - - - - - - - - - - - - |		
-		
-		get_Ds_tgm( data, D, mu, tu, &Ds[0], &S[0], n, &dim );
-		get_Ts( &Ds[0], &Ts[0], &inv_Ds[0], &copy_Ds[0], &dim );
-		
-		for( j = 1; j < dim; j++ )
-			for( i = 0; i < j; i++ )
-			{
-				ij = j * dim + i;
-			    
-				Dsij        = Ds[ ij ];
-				Dsijj[ ij ] = Dsij * Dsij / Ds[ j * dim + j ]; 
-			}
-				
-// - - - STEP 1: calculating birth and death rates - - - - - - - - - - - - - - |		
-
-		rates_bdmcmc_parallel( &rates[0], &log_ratio_g_prior[0], &G[0], &index_row[0], &index_col[0], &sub_qp, &Ds[0], &Dsijj[0], &sigma[0], &K[0], b, &dim );
-
-		// Selecting an edge based on birth and death rates
-		select_edge( &rates[0], &index_selected_edge, &sum_rates, &sub_qp );
-		selected_edge_i = index_row[ index_selected_edge ];
-		selected_edge_j = index_col[ index_selected_edge ];
-
-// - - - saving result - - - - - - - - - - - - - - - - - - - - - - - - - - - - |	
-		if( i_mcmc >= burn_in )
-		{
-			weight_C = 1.0 / sum_rates;
-			
-			// K_hat_Cpp[i] += K[i] * weight_C;
-			F77_NAME(daxpy)( &pxp, &weight_C, &K[0], &one, &K_hat_Cpp[0], &one );
-			
-            #pragma omp parallel for
-			for( i = 0; i < pxp; i++ )
-				if( G[ i ] ) p_links_Cpp[ i ] += weight_C;
-			
-			sum_weights += weight_C;
-		} 
-// - - - End of saving result - - - - - - - - - - - - - - - - - - - - - - - - -|	
-			
-		// Updating G (graph) based on selected edge
-		selected_edge_ij    = selected_edge_j * dim + selected_edge_i;
-		G[ selected_edge_ij ] = 1 - G[ selected_edge_ij ];
-		G[ selected_edge_i * dim + selected_edge_j ] = G[ selected_edge_ij ];
-
-		if( G[ selected_edge_ij ] )
-		{ 
-			++size_node[ selected_edge_i ]; 
-			++size_node[ selected_edge_j ]; 
-		}else{ 
-			--size_node[ selected_edge_i ]; 
-			--size_node[ selected_edge_j ]; 
-		}
-
-// - - - STEP 2: Sampling from G-Wishart for new graph - - - - - - - - - - - - |
-		
-		rgwish_sigma( &G[0], &size_node[0], &Ts[0], &K[0], &sigma[0], b_star, &dim, threshold, &sigma_start[0], &inv_C[0], &beta_star[0], &sigma_i[0], sigma_start_N_i, sigma_N_i, N_i );		
-	
-// - - - STEP 4: To update tu - - - - - - - - - - - - - - - - - - - - - - - - | 	
-	
-        // void update_tu( double data[], double K[], double tu[], double mu[], double *nu, int *n, int *p )
-        update_tu( &data[0], &K[0], &tu[0], &mu[0], nu, n, &dim );
-
-// - - - STEP 5: To update mu - - - - - - - - - - - - - - - - - - - - - - - - | 
-		
-		//update_mu( double data[], double mu[], double tu[], int *n, int *p )
-		update_mu( &data[0], &mu[0], &tu[0], n, &dim );
-	}  
-	PutRNGstate();
-// - - End of main loop for birth-death MCMC - - - - - - - - - - - - - - - - - | 
-
-	#pragma omp parallel for
-	for( i = 0; i < pxp; i++ )
-	{	
-		p_links[ i ] = p_links_Cpp[ i ] / sum_weights;
-		K_hat[ i ]   = K_hat_Cpp[ i ]   / sum_weights;
-	}
+    // Save the draws so far before an interrupt can leave the sampler.
+    PutRNGstate();
+    R_UnwindProtect(
+        [](void *) -> SEXP { R_CheckUserInterrupt(); return R_NilValue; },
+        nullptr,
+        [](void *, Rboolean jumping) { if (jumping) throw TgmInterrupt{}; },
+        nullptr, continuation);
+    GetRNGstate();
 }
-    
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-// birth-death MCMC for Gaussian copula Graphical models  
-// for D = I_p 
-// it is for maximum a posterior probability estimation (MAP)
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
-void tgm_bdmcmc_map( int *iter, int *burnin, int G[], double g_prior[], double Ts[], double K[], 
-                    int *p, double *threshold, 
-                    //double Z[], int R[], int not_continuous[], int *n, int *gcgm,
-                    int all_graphs[], double all_weights[], double K_hat[], 
+
+template <typename Sampler>
+static void run_interruptible_tgm(int iteration, int burn_in, Sampler sample)
+{
+    if (burn_in < 0 || burn_in >= iteration)
+        Rf_error("Student-t BDMCMC requires 0 <= burnin < iter");
+
+    R_CheckUserInterrupt();
+    SEXP continuation = PROTECT(R_MakeUnwindCont());
+    bool interrupted = false;
+    try
+    {
+        sample(continuation);
+    }
+    catch (const TgmInterrupt &)
+    {
+        interrupted = true;
+    }
+    // Resume R's interrupt after C++ has destroyed the sampler's scratch storage.
+    if (interrupted)
+        R_ContinueUnwind(continuation);
+    UNPROTECT(1);
+}
+
+template <typename RecordGraph>
+static double run_tgm_bdmcmc(int iteration, int burn_in, int G[], double g_prior[], double K[],
+                             int dim, double threshold, double K_hat[], int b, int b_star,
+                             int print_percent, double D[], double Ds[], double Ts[], double data[],
+                             int n, double nu, double mu[], double tu[], SEXP continuation,
+                             RecordGraph record_graph)
+{
+    int matrix_size = dim * dim, one = 1;
+    const int progress_interval = mcmc_progress_interval(iteration, print_percent);
+
+    vector<double> sigma_start(matrix_size), inv_C(matrix_size), beta_star(dim), sigma_i(dim);
+    vector<double> sigma_start_N_i(dim), sigma_N_i(matrix_size);
+    vector<int> N_i(dim);
+    vector<double> S(matrix_size), inv_Ds(matrix_size), copy_Ds(matrix_size), Dsijj(matrix_size);
+    vector<double> sigma(matrix_size), copyK(K, K + matrix_size);
+    inverse(copyK.data(), sigma.data(), &dim);
+
+    vector<int> size_node(dim, 0), index_row, index_col;
+    vector<double> log_prior_odds(matrix_size);
+    for (int j = 0; j < dim; ++j)
+    {
+        for (int i = 0; i < dim; ++i)
+            size_node[j] += G[j * dim + i];
+        for (int i = 0; i < j; ++i)
+        {
+            const int ij = j * dim + i;
+            const double prior = g_prior[ij];
+            if (prior != 0.0 && prior != 1.0)
+            {
+                index_row.push_back(i);
+                index_col.push_back(j);
+                log_prior_odds[ij] = log(prior / (1.0 - prior));
+            }
+        }
+    }
+
+    int edge_count = static_cast<int>(index_row.size());
+    int event_count = edge_count + 1;
+    vector<double> rates(event_count);
+    rates[edge_count] = tgm_refresh_rate;
+    double sum_weights = 0.0;
+
+    GetRNGstate();
+    for (int step = 0; step < iteration; ++step)
+    {
+        if (step > 0 && step % 1024 == 0)
+            check_tgm_interrupt(continuation);
+
+        get_Ds_tgm(data, D, mu, tu, Ds, S.data(), &n, &dim);
+        if (edge_count > 0)
+        {
+            for (int j = 1; j < dim; ++j)
+                for (int i = 0; i < j; ++i)
+                {
+                    const int ij = j * dim + i;
+                    Dsijj[ij] = Ds[ij] * Ds[ij] / Ds[j * dim + j];
+                }
+            rates_bdmcmc_parallel(rates.data(), log_prior_odds.data(), G, index_row.data(),
+                                   index_col.data(), &edge_count, Ds, Dsijj.data(), sigma.data(),
+                                   K, &b, &dim);
+        }
+
+        int selected_event;
+        double total_rate;
+        select_edge(rates.data(), &selected_event, &total_rate, &event_count);
+
+        // A refresh is an event even when it leaves the graph unchanged.
+        if (step >= burn_in)
+        {
+            const double weight = 1.0 / total_rate;
+            record_graph(step - burn_in, weight);
+            F77_NAME(daxpy)(&matrix_size, &weight, K, &one, K_hat, &one);
+            sum_weights += weight;
+        }
+
+        if (selected_event == edge_count)
+        {
+            get_Ts(Ds, Ts, inv_Ds.data(), copy_Ds.data(), &dim);
+            rgwish_sigma(G, size_node.data(), Ts, K, sigma.data(), &b_star, &dim, &threshold,
+                         sigma_start.data(), inv_C.data(), beta_star.data(), sigma_i.data(),
+                         sigma_start_N_i, sigma_N_i, N_i);
+            sample_tgm_scales(data, K, tu, mu, nu, n, dim);
+            update_mu(data, mu, tu, &n, &dim);
+        }
+        else
+        {
+            update_gwish_edge(G, size_node.data(), K, sigma.data(), Ds, copyK.data(),
+                              index_row[selected_event], index_col[selected_event], b_star, dim);
+        }
+
+        report_mcmc_progress(step + 1, iteration, progress_interval);
+    }
+    PutRNGstate();
+    return sum_weights;
+}
+
+extern "C" {
+
+void tgm_bdmcmc_ma(int *iter, int *burnin, int G[], double g_prior[], double K[],
+                   int *p, double *threshold, double K_hat[], double p_links[],
+                   int *b, int *b_star, int *print, double D[], double data[],
+                   int *n, double *nu, double mu[], double tu[])
+{
+    run_interruptible_tgm(*iter, *burnin, [&](SEXP continuation) {
+        const int dim = *p, matrix_size = dim * dim;
+        vector<double> links(matrix_size, 0.0), precision(matrix_size, 0.0);
+        vector<double> Ds(matrix_size), Ts(matrix_size);
+
+        const double sum_weights = run_tgm_bdmcmc(
+            *iter, *burnin, G, g_prior, K, dim, *threshold, precision.data(), *b, *b_star,
+            *print, D, Ds.data(), Ts.data(), data, *n, *nu, mu, tu, continuation,
+            [&](int, double weight) {
+                #pragma omp parallel for
+                for (int i = 0; i < matrix_size; ++i)
+                    if (G[i])
+                        links[i] += weight;
+            });
+
+        #pragma omp parallel for
+        for (int i = 0; i < matrix_size; ++i)
+        {
+            p_links[i] = links[i] / sum_weights;
+            K_hat[i] = precision[i] / sum_weights;
+        }
+    });
+}
+
+void tgm_bdmcmc_map(int *iter, int *burnin, int G[], double g_prior[], double Ts[], double K[],
+                    int *p, double *threshold, int all_graphs[], double all_weights[], double K_hat[],
                     char *sample_graphs[], double graph_weights[], int *size_sample_g,
                     int *b, int *b_star, double D[], double Ds[], int *print,
-                    double data[], int *n, double *nu, double mu[], double tu[] )
+                    double data[], int *n, double *nu, double mu[], double tu[])
 {
-	int print_c = *print, iteration = *iter, burn_in = *burnin, count_all_g = 0;
-	int index_selected_edge, selected_edge_i, selected_edge_j, selected_edge_ij, size_sample_graph = *size_sample_g;
-	int counter = 0, ip, i, j, ij, one = 1, dim = *p, pxp = dim * dim;
-	bool this_one;
-	int qp = dim * ( dim - 1 ) / 2;
-	double Dsij, weight_C, sum_weights = 0.0, sum_rates; 
+    run_interruptible_tgm(*iter, *burnin, [&](SEXP continuation) {
+        const int dim = *p, matrix_size = dim * dim;
+        const int graph_size = dim * (dim - 1) / 2;
+        const int retained = *iter - *burnin;
+        int graph_count = *size_sample_g;
+        vector<string> saved_graphs(retained);
+        string graph(graph_size, '0');
 
-	string string_g;
-	vector<string> sample_graphs_C( iteration - burn_in );
-	vector<char> char_g( qp );              // char string_g[pp];
+        const double sum_weights = run_tgm_bdmcmc(
+            *iter, *burnin, G, g_prior, K, dim, *threshold, K_hat, *b, *b_star, *print,
+            D, Ds, Ts, data, *n, *nu, mu, tu, continuation, [&](int record, double weight) {
+                int edge = 0;
+                for (int j = 1; j < dim; ++j)
+                    for (int i = 0; i < j; ++i)
+                        graph[edge++] = G[j * dim + i] + '0';
 
-	vector<double> sigma( pxp ); 
-	vector<double> copyK( pxp ); 
-	memcpy( &copyK[0], K, sizeof( double ) * pxp );
-	inverse( &copyK[0], &sigma[0], &dim );			
+                const auto end = saved_graphs.begin() + graph_count;
+                const int index = static_cast<int>(std::find(saved_graphs.begin(), end, graph) -
+                                                   saved_graphs.begin());
+                if (index == graph_count)
+                {
+                    saved_graphs[index] = graph;
+                    graph_weights[index] = 0.0;
+                    ++graph_count;
+                }
+                graph_weights[index] += weight;
+                all_graphs[record] = index;
+                all_weights[record] = weight;
+            });
 
-	// - - for rgwish_sigma  - - - - - - - - -
-	vector<double> sigma_start( pxp ); 
-	vector<double> inv_C( pxp ); 
-	vector<double> beta_star( dim ); 
-	vector<double> sigma_i( dim ); 
-	vector<double> sigma_start_N_i( dim );   // For dynamic memory used
-	vector<double> sigma_N_i( pxp );         // For dynamic memory used
-	vector<int> N_i( dim );                  // For dynamic memory used
-	// - - for copula  - - - - - - - - - - - - 
-	vector<double> S( pxp ); 
-	vector<double> inv_Ds( pxp ); 
-	vector<double> copy_Ds( pxp ); 
-	// - - - - - - - - - - - - - - - - - - - - 
-	vector<double> Dsijj( pxp ); 
+        #pragma omp parallel for
+        for (int i = 0; i < retained; ++i)
+        {
+            saved_graphs[i].copy(sample_graphs[i], graph_size, 0);
+            sample_graphs[i][graph_size] = '\0';
+        }
+        *size_sample_g = graph_count;
 
-	// Count size of notes
-	vector<int> size_node( dim, 0 );
-	for( i = 0; i < dim; i++ )
-	{
-		ip = i * dim;
-		for( j = 0; j < dim; j++ ) size_node[ i ] += G[ ip + j ];
-	}
-
-	// For finding the index of rates 
-	vector<int> index_row( qp );
-	vector<int> index_col( qp );
-	for( j = 1; j < dim; j++ )
-	    for( i = 0; i < j; i++ )
-	    {
-  	      ij = j * dim + i;
-  	      if(g_prior[ij] != 0.0 && g_prior[ij] != 1.0)
-  	      {
-	            index_row[ counter ] = i;
-	            index_col[ counter ] = j;
-	            counter++;
-	        }
-	    }
-	int sub_qp = counter;
-	vector<double> rates( sub_qp );
-
-	vector<double> log_ratio_g_prior( pxp );	
-	for( j = 1; j < dim; j++ )
-		for( i = 0; i < j; i++ )
-		{
-			ij = j * dim + i;
-			log_ratio_g_prior[ ij ] = log( static_cast<double>( g_prior[ ij ] / ( 1 - g_prior[ ij ] ) ) );
-		}
-
-// - - Main loop for birth-death MCMC - - - - - - - - - - - - - - - - - - - - -| 
-	GetRNGstate();
-	int print_conter = 0;
-	for( int i_mcmc = 0; i_mcmc < iteration; i_mcmc++ )
-	{
-		if( ( i_mcmc + 1 ) % ( ( print_c * iteration ) / 100 ) == 0 ){
-		    ++print_conter;
-		    ( ( i_mcmc + 1 ) != iteration ) ? Rprintf( "%i%%->", print_c * print_conter ) : Rprintf( " done" );
-		}
-  
-// - - - STEP 1: copula - - - - - - - - - - - - - - - - - - - - - - - - - - - -|		
-		
-		// get_Ds_tgm( double data[], double D[], double mu[], double tu[], double Ds[], double S[], int *n, int *p )
-		get_Ds_tgm( data, D, mu, tu, Ds, &S[0], n, &dim );
-		get_Ts( Ds, Ts, &inv_Ds[0], &copy_Ds[0], &dim );
-
-		for( j = 1; j < dim; j++ )
-			for( i = 0; i < j; i++ )
-			{
-				ij          = j * dim + i;
-				Dsij        = Ds[ ij ];
-				Dsijj[ ij ] = Dsij * Dsij / Ds[ j * dim + j ]; 
-			}
-		
-// - - - STEP 2: calculating birth and death rates - - - - - - - - - - - - - - |		
-
-		rates_bdmcmc_parallel( &rates[0], &log_ratio_g_prior[0], G, &index_row[0], &index_col[0], &sub_qp, Ds, &Dsijj[0], &sigma[0], &K[0], b, &dim );
-
-		// Selecting an edge based on birth and death rates
-		select_edge( &rates[0], &index_selected_edge, &sum_rates, &sub_qp );
-		selected_edge_i = index_row[ index_selected_edge ];
-		selected_edge_j = index_col[ index_selected_edge ];
-
-// - - - Saving result - - - - - - - - - - - - - - - - - - - - - - - - - - - - |	
-		if( i_mcmc >= burn_in )
-		{
-			counter = 0;	
-			for( j = 1; j < dim; j++ )
-				for( i = 0; i < j; i++ )
-					char_g[ counter++ ] = G[ j * dim + i ] + '0'; 
-
-			weight_C = 1.0 / sum_rates;
-			
-			//for( i = 0; i < pxp; i++ ) K_hat[i] += K[i] / sum_rates;
-			F77_NAME(daxpy)( &pxp, &weight_C, &K[0], &one, &K_hat[0], &one );			
-
-			string_g = string( char_g.begin(), char_g.end() );	
-			all_weights[ count_all_g ] = weight_C;
-			
-			this_one = false;
-			for( i = 0; i < size_sample_graph; i++ )
-				if( sample_graphs_C[ i ] == string_g )
-				{
-					graph_weights[ i ] += all_weights[ count_all_g ];
-					all_graphs[ count_all_g ] = i;
-					this_one = true;
-					break;
-				} 
-			
-			if( !this_one || size_sample_graph == 0 )
-			{
-				sample_graphs_C[ size_sample_graph ] = string_g;
-				graph_weights[ size_sample_graph ]   = all_weights[ count_all_g ];
-				all_graphs[ count_all_g ]          = size_sample_graph; 
-				size_sample_graph++;				
-			}
-			
-			count_all_g++; 
-			sum_weights += weight_C;
-		} 
-// - - - End of saving result - - - - - - - - - - - - - - - - - - - - - - - - -|	
-		
-		// Updating G (graph) based on selected edge
-		selected_edge_ij      = selected_edge_j * dim + selected_edge_i;
-		G[ selected_edge_ij ] = 1 - G[ selected_edge_ij];
-		G[ selected_edge_i * dim + selected_edge_j ] = G[ selected_edge_ij ];
-
-		if( G[ selected_edge_ij ] )
-		{ 
-			++size_node[ selected_edge_i ]; 
-			++size_node[ selected_edge_j ]; 
-		}else{ 
-			--size_node[ selected_edge_i ]; 
-			--size_node[ selected_edge_j ]; 
-		}
-
-// - - - STEP 3: Sampling from G-Wishart for new graph - - - - - - - - - - - - |
-		
-		rgwish_sigma( G, &size_node[0], Ts, K, &sigma[0], b_star, &dim, threshold, &sigma_start[0], &inv_C[0], &beta_star[0], &sigma_i[0], sigma_start_N_i, sigma_N_i, N_i );		
-	
-// - - - STEP 4: To update tu - - - - - - - - - - - - - - - - - - - - - - - - | 	
-	
-        // update_tu( double data[], double K[], double tu[], double mu[], double *nu, int *n, int *p )
-        update_tu( data, K, tu, mu, nu, n, &dim );
-
-// - - - STEP 5: To update mu - - - - - - - - - - - - - - - - - - - - - - - - | 
-		
-		// update_mu( double data[], double mu[], double tu[], int *n, int *p )
-		update_mu( data, mu, tu, n, &dim );
-	
-	}  
-	PutRNGstate();
-// - - End of main loop for birth-death MCMC - - - - - - - - - - - - - - - - - | 
-
-	#pragma omp parallel for
-	for( i = 0; i < ( iteration - burn_in ); i++ ) 
-	{
-		sample_graphs_C[ i ].copy( sample_graphs[ i ], qp, 0 );
-		sample_graphs[ i ][ qp ] = '\0';
-	}
-	
-	*size_sample_g = size_sample_graph;
-
-	#pragma omp parallel for
-	for( i = 0; i < pxp; i++ ) 
-		K_hat[ i ] /= sum_weights;
+        #pragma omp parallel for
+        for (int i = 0; i < matrix_size; ++i)
+            K_hat[i] /= sum_weights;
+    });
 }
-    
 
-} // End of exturn "C"
-// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
+} // extern "C"

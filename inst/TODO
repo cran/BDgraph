@@ -2,6 +2,9 @@
 To do list: June 22 2018
 -------------------------
 
+    - to fix the problem with bdgraph.mpl() with options: method = "dgm" and "dgm-binary" and 
+      algorithm = "bdmcmc", "hc". For option algorithm = "hc" the print.bdgraph() and summary() does not work.
+    
     - adding option "weight = FALSE" to function "compare()"
 	
     - adding predit.bdgraph() function by using formula function

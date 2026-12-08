@@ -32,11 +32,11 @@ Mohammadi, R. and Wit, E. C. (2019). \pkg{BDgraph}: An \code{R} Package for Baye
 # Generating multivariate normal data from a 'circle' graph
 data.sim <- bdgraph.sim(n = 70, p = 6, graph = "circle", vis = TRUE)
 
-bdgraph.obj   <- bdgraph(data = data.sim)
+bdgraph.obj <- bdgraph(data = data.sim)
 
 precision(bdgraph.obj) # Estimated precision matrix
   
-data.sim$K   # True precision matrix
+data.sim$K # True precision matrix
 }
 }
 

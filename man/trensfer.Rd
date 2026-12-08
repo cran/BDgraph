@@ -27,7 +27,7 @@ Dobra, A. and Mohammadi, R. (2018). Loglinear Model Selection and Human Mobility
 \examples{
 # Generating multivariate binary data from a 'random' graph
 data.sim <- bdgraph.sim(n = 12, p = 4, size = 4, type = "binary")
-r_data   <- data.sim$data
+r_data <- data.sim$data
 r_data
    
 # Transfer the data

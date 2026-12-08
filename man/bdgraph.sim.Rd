@@ -11,9 +11,9 @@ This function can be used also for simulating only graphs by setting the option 
 }
 
 \usage{
-bdgraph.sim(p = 10, graph = "random", n = 0, type = "Gaussian", prob = 0.2, 
+bdgraph.sim(p = 10, graph = "random", n = 0, type = "Gaussian", prob = 0.2,
             size = NULL, mean = 0, class = NULL, cut = 4, b = 3,
-            D = diag(p), K = NULL, sigma = NULL, 
+            D = diag(p), K = NULL, sigma = NULL,
             q = exp(-1), beta = 1, vis = FALSE, rewire = 0.05,
             range.mu = c(3, 5), range.dispersion = c(0.01, 0.1), nu = 1)
 }

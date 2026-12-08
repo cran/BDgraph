@@ -12,39 +12,39 @@
 #     Reports the measures to assess the performance of estimated graphs       |
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-auc = function( pred, actual, cut = 200, calibrate = TRUE )
+auc = function(pred, actual, cut = 200, calibrate = TRUE)
 {
-    if( !inherits( pred, "list" ) ) 
-        pred = list( pred )
+    if (!inherits(pred, "list"))
+        pred = list(pred)
     
-    length_pred = length( pred )
+    length_pred = length(pred)
     
-    if( !is.vector( actual ) )
+    if (!is.vector(actual))
     {
-        adj_G  = BDgraph::get_graph( actual )
+        adj_G = BDgraph::get_graph(actual)
         
-        actual = adj_G[ upper.tri( adj_G ) ]
+        actual = adj_G[upper.tri(adj_G)]
     }
   
-    if( ( sum( actual == 0 ) + sum( actual == 1 ) ) != length( actual ) ) 
-        stop( "Elements of 'actual' must be 0 or 1" )
+    if ((sum(actual == 0) + sum(actual == 1)) != length(actual))
+        stop("Elements of 'actual' must be 0 or 1")
     
     auc_value = vector()
     
-    for( i in 1:length_pred )
+    for (i in 1:length_pred)
     {
-        output_tp_fp = compute_tp_fp( pred = pred[[i]], actual = actual, cut = cut, smooth = FALSE, calibrate = calibrate )
+        output_tp_fp = compute_tp_fp(pred = pred[[i]], actual = actual, cut = cut, smooth = FALSE, calibrate = calibrate)
             
-        fp = output_tp_fp $ fp
-        tp = output_tp_fp $ tp
+        fp = output_tp_fp$fp
+        tp = output_tp_fp$tp
             
-        diffs_x    =  fp[ -length( fp ) ] - fp[ -1 ]
-        means_vert = ( tp[ -1 ] + tp[ -length( tp ) ] ) / 2
+        diffs_x = fp[-length(fp)] - fp[-1]
+        means_vert = (tp[-1] + tp[-length(tp)]) / 2
         
-        auc_value = c( auc_value, sum( means_vert * diffs_x ) )
+        auc_value = c(auc_value, sum(means_vert * diffs_x))
     }
     
-    return( auc_value )
+    return(auc_value)
 }
    
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

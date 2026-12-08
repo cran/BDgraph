@@ -7,11 +7,11 @@
 	To speed up the computations, the birth-death MCMC sampling algorithms are implemented in parallel using \pkg{OpenMP} in \code{C++}.
 }
 \usage{
-bdgraph.dw(data, x = NULL, formula = y ~ ., 
-           n = NULL, algorithm = "bdmcmc", iter = 5000, 
+bdgraph.dw(data, x = NULL, formula = y ~ .,
+           n = NULL, algorithm = "bdmcmc", iter = 5000,
            burnin = iter / 2, g.prior = 0.2, df.prior = 3,
            ZI = FALSE, iter_bdw = 5000,
-           g.start = "empty", jump = NULL, save = FALSE, 
+           g.start = "empty", jump = NULL, save = FALSE,
            q = NULL, beta = NULL, pii = NULL,
            cores = NULL, threshold = 1e-8, verbose = TRUE)
 }
@@ -25,7 +25,8 @@ bdgraph.dw(data, x = NULL, formula = y ~ .,
 
 	\item{formula}{ object of class \link[stats]{formula} as a symbolic description of the model for linking each node to the predictors. For the case of \code{data.frame}, it is taken as the model frame (see \code{\link[stats]{model.frame}}).}
 
-\item{n}{number of observations. It is needed if the "\code{data}" is a covariance matrix.}
+	\item{n}{Number of observations. Defaults to the number of rows of the data.
+		A supplied value must match that count.}
 	  
 	\item{algorithm}{
 		character with two options "\code{bdmcmc}" (default) and "\code{rjmcmc}". 
@@ -33,14 +34,18 @@ bdgraph.dw(data, x = NULL, formula = y ~ .,
 		Option "\code{rjmcmc}" is based on a reversible jump MCMC algorithm.
 	}
 	
-	\item{iter}{number of iterations for the sampling algorithm for graph learning.}
+	\item{iter}{Number of sampling iterations. With a fixed graph, each iteration
+		updates the latent variables and draws a precision matrix conditional on that graph.}
 	
-	\item{burnin}{number of burn-in iterations for the sampling algorithm for graph learning.}
+	\item{burnin}{Number of initial iterations to discard. Both \code{iter} and
+		\code{burnin} are rounded down and must satisfy \code{0 <= burnin < iter}.}
 
 	\item{g.prior}{
 		for determining the prior distribution of each edge in the graph. 
 		There are two options: a single value between \eqn{0} and \eqn{1} (e.g. \eqn{0.5} as a noninformative prior) 
 		or a (\eqn{p \times p}) matrix with elements between \eqn{0} and \eqn{1}.
+		When all entries in the upper triangle are 0 or 1, these entries specify
+		a fixed graph.
 	}
 	
 	\item{df.prior}{degree of freedom for G-Wishart distribution, \eqn{W_G(b,D)}, which is a prior distribution for the precision matrix.}
@@ -56,10 +61,8 @@ bdgraph.dw(data, x = NULL, formula = y ~ .,
 		this option can be used to run the sampling algorithm from the last objects of the previous run (see examples).     
 	} 
 
-	\item{jump}{
-		it is only for the BDMCMC algorithm (\code{algorithm} = "\code{bdmcmc}").
-		It is for simultaneously updating multiple links at the same time while updating the graph in the BDMCMC algorithm.
-	}	
+	\item{jump}{Number of links proposed for simultaneous updating in BDMCMC when
+		the graph has movable edges.}
 	\item{save}{
 		logical: if FALSE (default), the adjacency matrices are NOT saved. 
 		If TRUE, the adjacency matrices  after burn-in are saved.
@@ -95,7 +98,8 @@ bdgraph.dw(data, x = NULL, formula = y ~ .,
 		  It is needed for monitoring the convergence of the BDMCMC algorithm.}
 
 	\item{all_weights}{vector which includes the waiting times for all iterations after burn-in. 
-	                   It is needed for monitoring the convergence of the BDMCMC algorithm.}
+	                   It is needed for monitoring the convergence of the BDMCMC algorithm.
+	                   For a fixed graph, each retained draw has unit weight.}
 }
 
 \references{

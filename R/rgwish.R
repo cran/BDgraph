@@ -12,62 +12,47 @@
 #     Sampling from G-Wishart distribution                                     |
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-rgwish = function( n = 1, adj = NULL, b = 3, D = NULL, threshold = 1e-8 )
+rgwish = function(n = 1, adj = NULL, b = 3, D = NULL, threshold = 1e-8)
 {
-	if( b <= 2 )         stop( "'b' must be more than 2" )
-	if( is.null( adj ) ) stop( "'adj' must be determined" )
+    validate_wishart_draws(n, b)
+    if (!is.numeric(threshold) || is.complex(threshold) || length(threshold) != 1L ||
+        !is.finite(threshold) || threshold <= 0)
+        stop("'threshold' must be a positive finite number")
+    if (is.null(adj)) stop("'adj' must be determined")
 
-    if( is.matrix( adj )           ) G <- unclass( adj )
-  # if( inherits( adj, "graph" )   ) G <- unclass( adj )
-    if( inherits( adj, "sim" )     ) G <- unclass( adj $ G )
-    if( inherits( adj, "bdgraph" ) ) G <- BDgraph::select( adj ) 
-    if( inherits( adj, "ssgraph" ) ) G <- BDgraph::select( adj ) 
-    
-    
-    if( ( sum( G == 0 ) + sum( G == 1 ) ) != ( nrow( G ) ^ 2 ) ) 
-		stop( "Elements of matrix 'adj' must be 0 or 1" )
-    
-    G <- as.matrix( G )
-    diag( G ) <- 0
-    
-    if( !isSymmetric( G ) )
-    {
-        G[ lower.tri( G ) ] <- 0
-        G                   <- G + t( G )
+    G <- adj
+    if (inherits(adj, "sim")) G <- adj$G
+    if (inherits(adj, c("bdgraph", "ssgraph"))) G <- BDgraph::select(adj)
+    if (!is.matrix(G) || nrow(G) < 1L || nrow(G) != ncol(G))
+        stop("'adj' must specify a nonempty square adjacency matrix")
+    if (!(is.numeric(G) || is.logical(G)) || is.complex(G) ||
+        anyNA(G) || any(G != 0 & G != 1))
+        stop("Elements of matrix 'adj' must be 0 or 1")
+
+    G <- unclass(G)
+    diag(G) <- 0
+    if (!isSymmetric(G, check.attributes = FALSE)) {
+        G[lower.tri(G)] <- 0
+        G <- G + t(G)
     }
-	
-	p <- nrow( G )
-	if( p < 1 ) stop( "'p' must be more than or equal with 1" )
-	
-	if( is.null( D )      ) D <- diag( p )
-	if( !isSymmetric( D ) ) stop( "'D' must be a positive definite matrix" )
-	if( nrow( D ) != p    ) stop( "'G' and 'D' dimentions differ" )
-	
-	if( p == 1 )
-	    return( rwish( n = n, p = p, b = b, D = D ) )
 
-	if( sum( G ) == ( p * ( p - 1 ) ) )
-	    return( rwish( n = n, p = p, b = b, D = D ) )
-	    
-	Ti = chol( solve( D ) )
-	K  = matrix( 0, p, p )
-	
-	if( n > 1 )
-	{
-		samples = array( 0, c( p, p, n ) )
-		
-		for( i in 1 : n )
-		{
-			result = .C( "rgwish_c", as.integer(G), as.double(Ti), K = as.double(K), as.integer(b), as.integer(p), as.double(threshold), PACKAGE = "BDgraph" )
-			samples[ , , i ] = matrix( result $ K, p, p ) 		
-		}
-	}else{
-	
-		result  = .C( "rgwish_c", as.integer(G), as.double(Ti), K = as.double(K), as.integer(b), as.integer(p), as.double(threshold), PACKAGE = "BDgraph" )
-		samples = matrix( result $ K, p, p ) 		
-	}
+    p <- nrow(G)
+    if (p > sqrt(.Machine$integer.max)) stop("'adj' is too large for native sampling")
+    if (is.null(D)) D <- diag(p)
+    if (sum(G) == p * (p - 1)) return(rwish(n = n, p = p, b = b, D = D))
 
-	return( samples )   
+    Ti <- as.double(wishart_scale_factor(D, p))
+    G <- as.integer(G)
+    b <- as.double(b)
+    threshold <- as.double(threshold)
+    K <- double(p * p)
+    samples <- array(0, c(p, p, n))
+    for (i in seq_len(n)) {
+        result <- .C("rgwish_c_real", G, Ti, K = K, b, p, threshold, PACKAGE = "BDgraph")
+        samples[, , i] <- result$K
+    }
+    if (n == 1L) dim(samples) <- c(p, p)
+    samples
 }
    
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

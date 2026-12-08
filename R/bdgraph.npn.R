@@ -12,40 +12,40 @@
 #     Non-parametric transfer function for non-normal data                     |
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-bdgraph.npn = function( data, npn = "shrinkage", npn.thresh = NULL )
+bdgraph.npn = function(data, npn = "shrinkage", npn.thresh = NULL)
 {
-    if( inherits( data, "sim" ) ) data <- data $ data
+    if (inherits(data, "sim")) data <- data$data
     
-    if( !is.matrix( data ) & !is.data.frame( data ) ) stop( "Data must be a matrix or dataframe" )	
-    if( is.data.frame( data ) ) data = data.matrix( data )
-    if( any( is.na( data ) ) ) stop( "Data must contain no missing values" ) 
+    if (!is.matrix(data) & !is.data.frame(data)) stop("Data must be a matrix or dataframe")
+    if (is.data.frame(data)) data = data.matrix(data)
+    if (any(is.na(data))) stop("Data must contain no missing values")
 	
-	n <- nrow( data )
+	n <- nrow(data)
 	
   	# - - - shrinkage transfer - - - - - - - - - - - - - - - - - - - - - - - - |
 	
-	if( npn == "shrinkage" )
+	if (npn == "shrinkage")
 	{
-		data = stats::qnorm( apply( data, 2, rank ) / ( n + 1 ) )
+		data = stats::qnorm(apply(data, 2, rank) / (n + 1))
 		#data = data / stats::sd( data[ , 1 ] )
-		data = t( ( t( data ) - apply( data, 2, mean ) ) / apply( data, 2, stats::sd ) )
+		data = t((t(data) - apply(data, 2, mean)) / apply(data, 2, stats::sd))
 	}
 	
 	# - - - truncation transfer - - - - - - - - - - - - - - - - - - - - - - - -|
 	
-	if( npn == "truncation" )
+	if (npn == "truncation")
 	{
-		if( is.null( npn.thresh ) ) npn.thresh = 0.25 * ( n ^ ( -0.25 ) ) * ( pi * log( n ) ) ^ ( -0.5 )
+		if (is.null(npn.thresh)) npn.thresh = 0.25 * (n^(-0.25)) * (pi * log(n))^(-0.5)
 		
-		data = stats::qnorm( pmin( pmax( apply( data, 2, rank ) / n, npn.thresh ), 1 - npn.thresh ) )
-    	data = data / stats::sd( data[ , 1 ] )
+		data = stats::qnorm(pmin(pmax(apply(data, 2, rank) / n, npn.thresh), 1 - npn.thresh))
+    	data = data / stats::sd(data[, 1])
 	}
 
 	# - - - skeptic transfer - - - - - - - - - - - - - - - - - - - - - - - - - |
 	
-	if( npn == "skeptic" ) data = 2 * sin( pi / 6 * stats::cor( data, method = "spearman" ) )
+	if (npn == "skeptic") data = 2 * sin(pi / 6 * stats::cor(data, method = "spearman"))
 	
-	return( data )
+	return(data)
 }
  
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

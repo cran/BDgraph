@@ -1,8 +1,8 @@
-useDynLib( BDgraph, .registration = TRUE )
+useDynLib(BDgraph, .registration = TRUE)
 
-importFrom( "stats", "dnorm" )
+importFrom("stats", "dnorm")
 
-export( bdgraph,
+export(bdgraph,
 		bdgraph.mpl,
 		bdgraph.dw,
 		bdw.reg,
@@ -42,16 +42,16 @@ export( bdgraph,
 		rdweibull,
 		
 		summary.bdgraph,
-		plot.bdgraph, 
-		print.bdgraph, 
+		plot.bdgraph,
+		print.bdgraph,
 		predict.bdgraph,
 		
 		posterior.predict,
 
-		plot.graph, 
+		plot.graph,
 
 		plot.sim,
-		print.sim, 
+		print.sim,
 		
 		detect_cores,
 		get_graph,
@@ -72,12 +72,12 @@ export( bdgraph,
 		update_mu_R
 	   )
 
-S3method( "summary", "bdgraph" )
-S3method( "plot"   , "bdgraph" )
-S3method( "print"  , "bdgraph" )
-S3method( "predict", "bdgraph" )
+S3method("summary", "bdgraph")
+S3method("plot", "bdgraph")
+S3method("print", "bdgraph")
+S3method("predict", "bdgraph")
 
-S3method( "plot" , "sim" )
-S3method( "print", "sim" )
+S3method("plot", "sim")
+S3method("print", "sim")
 
-S3method( "plot", "graph" )
+S3method("plot", "graph")

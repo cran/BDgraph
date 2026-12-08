@@ -41,7 +41,7 @@ Mohammadi, A. et al (2017). Bayesian modelling of Dupuytren disease by using Gau
 # Generating multivariate normal data from a 'circle' graph
 data.sim <- bdgraph.sim(n = 70, p = 6, graph = "circle", vis = TRUE)
 
-bdgraph.obj   <- bdgraph(data = data.sim, iter = 10000)
+bdgraph.obj <- bdgraph(data = data.sim, iter = 10000)
 
 plinks(bdgraph.obj, round = 2)
 }

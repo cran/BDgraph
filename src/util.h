@@ -38,4 +38,22 @@
 
 using namespace std;
 
+inline int mcmc_progress_interval(int iteration, int print_percent)
+{
+    if (print_percent < 1 || print_percent > 100)
+        return 0;
+    return std::max(1, static_cast<int>(static_cast<long long>(print_percent) * iteration / 100));
+}
+
+inline void report_mcmc_progress(int completed, int iteration, int interval, int batch_size = 1)
+{
+    if (interval == 0)
+        return;
+    if (completed == iteration)
+        Rprintf(" done");
+    // A batch can cross a reporting boundary without ending on it.
+    else if (completed % interval < batch_size)
+        Rprintf("%i%%->", static_cast<int>(100LL * completed / iteration));
+}
+
 #endif

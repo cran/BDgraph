@@ -13,17 +13,17 @@
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
 # Compute the proportion of non-links (non-zero elements) in the adj matrix
-sparsity = function( adj )
+sparsity = function(adj)
 {
-    G = BDgraph::get_graph( adj )
-    p = ncol( G )
+    G = BDgraph::get_graph(adj)
+    p = ncol(G)
     
-    sum_E = sum( G ) / 2
-    D     = p * ( p - 1 ) / 2
+    sum_E = sum(G) / 2
+    D = p * (p - 1) / 2
     
     sparsity_g = 1 - sum_E / D
     
-    return( sparsity_g )
+    return(sparsity_g)
 }
    
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

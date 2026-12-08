@@ -6,9 +6,9 @@
 \description{ Visualizes structure of the selected graphs which could be a graph with links for which their estimated posterior probabilities are greater than 0.5
 or graph with the highest posterior probability. }
 
-\usage{ \method{plot}{bdgraph}(x, cut = 0.5, number.g = NULL, main = NULL, 
-           layout = igraph::layout_with_fr, vertex.size = 2, vertex.color = "orange", 
-           vertex.frame.color = "orange", vertex.label = NULL, vertex.label.dist = 0.5, 
+\usage{ \method{plot}{bdgraph}(x, cut = 0.5, number.g = NULL, main = NULL,
+           layout = igraph::layout_with_fr, vertex.size = 2, vertex.color = "orange",
+           vertex.frame.color = "orange", vertex.label = NULL, vertex.label.dist = 0.5,
            vertex.label.color = "blue", edge.color = "lightblue", ...) }
 
 \arguments{

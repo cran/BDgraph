@@ -6,7 +6,7 @@
 \description{ Compute the Bayes factor for two graph structures. }
 
 \usage{ 
-    bf(num, den, bdgraph.obj, log = TRUE) 
+    bf(num, den, bdgraph.obj, log = TRUE)
 }
 
 \arguments{

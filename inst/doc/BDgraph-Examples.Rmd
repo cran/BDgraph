@@ -79,7 +79,7 @@ conf.mat.plot(actual = data.sim, pred = bdgraph.mpl.obj)
 We could compare the results of both algorithms with the true graph as follows
 
 ```{r fig.align = 'center'}
-compare(list(bdgraph.obj, bdgraph.mpl.obj), data.sim, 
+compare(list(bdgraph.obj, bdgraph.mpl.obj), data.sim,
         main = c("Target", "BDgraph", "BDgraph.mpl"), vis = TRUE)
 ```
 

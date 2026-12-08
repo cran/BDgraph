@@ -5,9 +5,9 @@
 
 \description{ Visualizes structure of the graph. }
 \usage{
-\method{plot}{graph}(x, cut = 0.5, mode = "undirected", diag = FALSE, main = NULL, 
-           layout = igraph::layout_with_fr, vertex.size = 2, vertex.color = "orange", 
-           vertex.frame.color = "orange", vertex.label = NULL, vertex.label.dist = 0.5, 
+\method{plot}{graph}(x, cut = 0.5, mode = "undirected", diag = FALSE, main = NULL,
+           layout = igraph::layout_with_fr, vertex.size = 2, vertex.color = "orange",
+           vertex.frame.color = "orange", vertex.label = NULL, vertex.label.dist = 0.5,
            vertex.label.color = "blue", edge.color = "lightblue", ...)
 }
 

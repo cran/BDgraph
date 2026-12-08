@@ -16,56 +16,46 @@
 #  marginal likelihood in nondecomposable Gaussian graphical models, Biometrika|    
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-gnorm = function( adj, b = 3, D = diag( ncol( adj ) ), iter = 100 )
+gnorm = function(adj, b = 3, D = diag(ncol(adj)), iter = 100)
 {
-	if ( b < 3 )         stop( "'b' must be more than 2" )
-	if( is.null( adj ) ) stop( "'adj' must be determined" )
+    if (!is.numeric(b) || is.complex(b) || length(b) != 1L || !is.finite(b) || b < 3)
+        stop("'b' must be a finite number greater than or equal to 3")
+    if (!is.numeric(iter) || is.complex(iter) || length(iter) != 1L || !is.finite(iter) ||
+        iter < 1L || iter != floor(iter) || iter > .Machine$integer.max)
+        stop("'iter' must be a positive integer within the native integer range")
+    if (missing(adj) || !is.matrix(adj) || nrow(adj) < 1L || nrow(adj) != ncol(adj))
+        stop("'adj' must be a nonempty square matrix")
 
-    G <- unclass( adj )
-    G <- as.matrix( G )
-    p <- nrow( G )
+    G <- unclass(adj)
+    if (!(is.numeric(G) || is.logical(G)) || is.complex(G) || anyNA(G) || any(G != 0 & G != 1))
+        stop("Elements of matrix 'adj' must be 0 or 1")
+    G[lower.tri(G, diag = TRUE)] <- 0
+    p <- nrow(G)
+    Ti <- wishart_scale_factor(D, p)
 
-    if( p != ncol( G ) ) stop( "'adj' must be a square matrix" )
-    if( ( sum( G == 0 ) + sum( G == 1 ) ) != ( nrow( G ) ^ 2 ) ) stop( "Elements of matrix 'adj' must be 0 or 1" )
+    nu <- rowSums(G)
+    size_graph <- sum(nu)
+    if (size_graph == 0)
+        return(p * (b / 2 * log(2) + lgamma(b / 2)) - b / 2 * sum(log(diag(D))))
 
-	G[ lower.tri( G, diag = TRUE ) ] <- 0
+    diag_Ti <- diag(Ti)
+    log_prefactor <- size_graph / 2 * log(pi) + (p * (b / 2) + size_graph) * log(2) +
+        sum(lgamma((b + nu) / 2)) + sum((b + nu + colSums(G)) * log(diag_Ti))
+    # For the complete graph the prefactor is exact, with log(det(D)) = -2 * sum(log(diag(Ti))).
+    if (size_graph == p * ((p - 1) / 2))
+        return(log_prefactor)
 
-	Ti      = chol( solve( D ) )
-	H       = Ti / t( matrix( rep( diag( Ti ), p ), p, p ) )
-	check_H = identical( H, diag( p ) ) * 1
+    H <- sweep(Ti, 2L, diag_Ti, "/")
+    if (any(!is.finite(H))) stop("The normalized Cholesky factor of 'D' exceeds the numeric range")
+    check_H <- all(H[upper.tri(H)] == 0)
+    result <- .C("log_exp_mc_real", as.integer(G), as.integer(nu), as.double(b),
+                  as.double(H), as.integer(check_H), as.integer(iter), as.integer(p),
+                  f_T = double(iter), PACKAGE = "BDgraph")
 
-	nu         = rowSums( G )
-	size_graph = sum( G )
-    	
-	# For the case, G is a full graph
-	if( size_graph == ( p * ( p - 1 ) / 2 ) )
-	{
-	    logIg = ( size_graph / 2 ) * log( pi ) + ( p * ( b + p - 1 ) / 2 ) * log( 2 ) +
-	        sum( lgamma( ( b + nu ) / 2 ) ) - ( ( b + p - 1 ) / 2 ) * log( det( D ) )
-	}
-	
-	# For the case, G is an empty graph
-	if( size_graph == 0 )
-	    logIg = ( p * b / 2 ) * log( 2 ) + p * lgamma( b / 2 ) - ( b / 2 ) * sum( log( diag( D ) ) )
-	    
-	if( ( size_graph != ( p * ( p - 1 ) / 2 ) ) & ( size_graph != 0 ) )
-	{   # For the case G is NOT full graph
-    	# - -  Monte Carlo glorithm which is implemented in C++ - - - - - - - -|
-    	f_T = c( rep( 0, iter ) )
-    	result = .C( "log_exp_mc", as.integer( G ), as.integer( nu ), as.integer( b ), as.double( H ), as.integer( check_H ), 
-    	              as.integer( iter ), as.integer( p ), f_T = as.double( f_T ), PACKAGE = "BDgraph" )
-    	
-    	f_T      = c( result $ f_T )
-    	log_Ef_T = log( mean( exp( - f_T / 2 ) ) )
-    	# - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -|
-    	
-    	c_dT = ( size_graph / 2 ) * log( pi ) + ( p * b / 2 + size_graph ) * log( 2 ) +
-    	    sum( lgamma( ( b + nu ) / 2 ) ) + sum( ( b + nu + colSums( G ) ) * log( diag( Ti ) ) )
-    	
-    	logIg = c_dT + log_Ef_T
-	}
-	
-	return( logIg ) 
+    log_weights <- -result$f_T / 2
+    largest <- max(log_weights)
+    if (!is.finite(largest)) stop("Could not compute any finite G-Wishart Monte Carlo log weights")
+    log_prefactor + (largest + log(mean(exp(log_weights - largest))))
 }
   
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |

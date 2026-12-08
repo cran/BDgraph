@@ -12,14 +12,14 @@
 #     Plot a Confusion Matrix
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 
-conf.mat.plot = function( pred, actual, cutoff = 0.5, conf.level = 0, margin = 1, 
-                          color = c( "#ff83a8", "#83ff9b" ), ... )
+conf.mat.plot = function(pred, actual, cutoff = 0.5, conf.level = 0, margin = 1,
+                          color = c("#ff83a8", "#83ff9b"), ...)
 {
-    conf_mat = BDgraph::conf.mat( pred = pred, actual = actual, cutoff = cutoff )
+    conf_mat = BDgraph::conf.mat(pred = pred, actual = actual, cutoff = cutoff)
     
-    graphics::fourfoldplot( conf_mat, conf.level = conf.level, 
-                            margin = margin, color = color, ... )
-}   
+    graphics::fourfoldplot(conf_mat, conf.level = conf.level,
+                            margin = margin, color = color, ...)
+}
   
 ## - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - |
 

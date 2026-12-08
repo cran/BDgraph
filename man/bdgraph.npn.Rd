@@ -37,7 +37,7 @@ Zhao, T. and Liu, H. (2012). The \pkg{huge} Package for High-dimensional Undirec
 # Generating multivariate normal data from a 'random' graph
 data.sim <- bdgraph.sim(n = 6, p = 4, size = 4)
 
-data <- (data.sim$data - 3) ^ 4
+data <- (data.sim$data - 3)^4
 data
    
 # Transfer the data by truncation 

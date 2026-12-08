@@ -8,8 +8,8 @@
 }
 
 \usage{ 
-    rmvnorm(n = 10, mean = rep(0, length = ncol(sigma)), 
-             sigma = diag(length(mean))) 
+    rmvnorm(n = 10, mean = rep(0, length = ncol(sigma)),
+             sigma = diag(length(mean)))
 }
 
 \arguments{
@@ -25,9 +25,9 @@
 \seealso{\code{\link[BDgraph]{bdgraph.sim}}, \code{\link[BDgraph]{rwish}}, \code{\link[BDgraph]{rgwish}} }
 
 \examples{
-mean  <- c(5, 20)       
+mean <- c(5, 20)
 sigma <- matrix(c(4, 2,
-                    2, 5), 2, 2)  # covariance matrix
+                    2, 5), 2, 2) # covariance matrix
 
 sample <- rmvnorm(n = 500, mean = mean, sigma = sigma)
 plot(sample)

@@ -30,7 +30,7 @@ conf.mat(actual = data.sim, pred = bdgraph.mpl.obj)
 conf.mat.plot(actual = data.sim, pred = bdgraph.mpl.obj)
 
 ## ----fig.align = 'center'-----------------------------------------------------
-compare(list(bdgraph.obj, bdgraph.mpl.obj), data.sim, 
+compare(list(bdgraph.obj, bdgraph.mpl.obj), data.sim,
         main = c("Target", "BDgraph", "BDgraph.mpl"), vis = TRUE)
 
 ## ----fig.align = 'center'-----------------------------------------------------

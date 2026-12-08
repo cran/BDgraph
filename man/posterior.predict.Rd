@@ -13,10 +13,18 @@ posterior.predict(object, iter = 1, ...)
 }
 
 \arguments{
-  \item{object}{ object of \code{S3} class "\code{bdgraph}", from function \code{\link[BDgraph]{bdgraph}}. }
+  \item{object}{Object of class \code{bdgraph} fitted with \code{save = TRUE}.}
   \item{iter}{ number of predictions. }
 
   \item{\dots}{ additional parameters. }
+}
+
+\details{
+  Prediction for Student-t fits is approximate. The function samples graphs
+  according to their waiting weights, draws a precision matrix for each graph
+  using a Gaussian scatter matrix, and generates a zero-centered Student-t
+  draw using the fitted degrees of freedom. Older Student-t fits without a
+  stored \code{nu} use \code{nu = 1}.
 }
 
 \references{
@@ -30,13 +38,13 @@ Dobra, A. and Mohammadi, R. (2018). Loglinear Model Selection and Human Mobility
 
 Vogels, L., Mohammadi, R., Schoonhoven, M., and Birbil, S.I. (2024) Bayesian Structure Learning in Undirected Gaussian Graphical Models: Literature Review with Empirical Comparison, \emph{Journal of the American Statistical Association}, \doi{10.1080/01621459.2024.2395504}
 
-Mohammadi, R., Schoonhoven, M., Vogels, L., and Birbil, S.I. (2023) Scalable Bayesian Structure Learning for Gaussian Graphical Models Using Marginal Pseudo-likelihood, \emph{arXiv preprint}, \doi{10.48550/arXiv.2307.00127}
+Mohammadi, R., Schoonhoven, M., Vogels, L., and Birbil, S.I. (2025) Scalable Bayesian Structure Learning for Gaussian Graphical Models Using Marginal Pseudo-likelihood, \emph{Bayesian Analysis}, \doi{10.1214/25-BA1561}
 
 Mohammadi, A. et al (2017). Bayesian modelling of Dupuytren disease by using Gaussian copula graphical models, \emph{Journal of the Royal Statistical Society: Series C}, 66(3):629-645, \doi{10.1111/rssc.12171} 
 }
 
 \value{ 
-a \code{matrix} containing the predicted datasets, corresponding to the samples from the joint posterior disribtuion. 
+a \code{matrix} containing the predictive draws.
 }
 
 \author{ Reza Mohammadi \email{a.mohammadi@uva.nl} and Ernst Wit }
@@ -48,7 +56,7 @@ a \code{matrix} containing the predicted datasets, corresponding to the samples 
 # Generating multivariate normal data from a 'random' graph
 data.sim <- bdgraph.sim(n = 50, p = 6, size = 7, vis = TRUE)
    
-bdgraph.obj <- bdgraph(data = data.sim)
+bdgraph.obj <- bdgraph(data = data.sim, save = TRUE)
    
 posterior.predict(bdgraph.obj, iter = 20)
 }
